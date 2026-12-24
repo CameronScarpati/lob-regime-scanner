@@ -20,13 +20,19 @@
 <br>
 
 <p align="center">
-  <img src="docs/dashboard_screenshot.png" alt="Four-panel dashboard: order book heatmap with regime overlay, HMM state probabilities, 3D depth surface, and toxicity diagnostics" width="95%"/>
+  <img src="docs/dashboard_synthetic_pipeline.png" alt="Four-panel dashboard from a pipeline run on synthetic data: order book heatmap with regime overlay, filtered HMM state probabilities with the fitted transition matrix, 3D depth surface, and microstructure diagnostics" width="95%"/>
 </p>
 
 <p align="center"><i>
-  Four-panel interactive dashboard: Bookmap-style LOB heatmap with regime overlay,
-  HMM state probabilities, 3D depth surface, and toxicity diagnostics (VPIN, OFI, spread, PnL).
+  Pipeline output on synthetic data: three days of order book snapshots from <code>data/generate_realistic.py</code>, not market data
+  (the header reads "Tardis" because the files use that format). The HMM is fitted on the first 70%; probabilities are causal
+  (filtered) and the transition matrix is the fitted one. The performance bar covers the held-out 30%, with next-bar execution, net of
+  5.5 bps fee and 0.5 bps slippage per side; the rule loses money. Snapshots are 5 s apart but the dashboard assumes its 1 s sampling
+  setting, so the Sharpe is overstated in magnitude by about &radic;5 and the average regime durations are counts of 5 s bars.
 </i></p>
+
+Reproduce the image: `python data/generate_realistic.py`, then `REACT_VERSION=19.2.4 python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050` (`REACT_VERSION` is needed with dash-mantine-components 3).
+Reproduce the gross, net and restart figures: `python scripts/reproduce_results.py` (about two minutes; prints to the terminal).
 
 <br>
 
