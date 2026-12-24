@@ -1,0 +1,194 @@
+"""Print the backtest and restart figures behind docs/results.md.
+
+Generates the synthetic snapshot files from ``data/generate_realistic.py``
+(fixed seed) in a temporary directory, runs the default pipeline on them with
+the settings the dashboard command uses, and prints:
+
+1. gross and net backtest results for the in-sample and held-out segments;
+2. the HMM fit from each random restart, compared with the best one.
+
+The pipeline keeps only its best restart, so the restarts are refitted here
+one at a time on the same features, using the same seeds. The last line
+checks that the best of them gives the states the pipeline reported.
+
+Run with ``python scripts/reproduce_results.py``. ``data/raw/`` is not read or
+written.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from itertools import permutations
+from multiprocessing import get_context
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from dashboard import pipeline
+from data.generate_realistic import SNAPSHOT_INTERVAL_S, generate_realistic_data
+from src.data_loader import load_snapshots_directory
+from src.features import HMM_FEATURE_COLS, build_feature_matrix, estimate_vpin_bucket_volume
+from src.hmm_model import REGIME_LABELS, RegimeDetector
+
+SYMBOL = "BTCUSDT"
+START, END = "2025-02-01", "2025-02-03"
+DATA_SEED = 42
+HMM_SEED = 42  # RegimeDetector's default random_state
+N_RESTARTS = 10  # what run_pipeline passes to RegimeDetector.fit
+TRAIN_FRAC = 0.7
+SAMPLE_INTERVAL_US = 1_000_000  # the dashboard's default --sample-interval
+FEE_BPS, SLIPPAGE_BPS = 5.5, 0.5
+
+
+def run_default_pipeline(data_dir: str) -> dict:
+    """Run the dashboard pipeline on the files in *data_dir*."""
+    pipeline.DATA_DIR = Path(data_dir)
+    result = pipeline.run_pipeline(
+        symbol=SYMBOL,
+        start=START,
+        end=END,
+        sample_interval_us=SAMPLE_INTERVAL_US,
+        train_frac=TRAIN_FRAC,
+        fee_bps=FEE_BPS,
+        slippage_bps=SLIPPAGE_BPS,
+    )
+    return {"stats": result["backtest_stats"], "states": result["hmm"]["states"]}
+
+
+def fit_restart(features: pd.DataFrame, split: int, seed: int) -> dict:
+    """Fit one restart on the training rows and decode every row causally."""
+    detector = RegimeDetector(
+        n_states=3, covariance_type="diag", random_state=seed, labels=REGIME_LABELS
+    )
+    detector.fit(features.iloc[:split], n_restarts=1)
+    return {
+        "seed": seed,
+        "log_likelihood": detector.diagnostics.log_likelihood,
+        "n_iter": detector.diagnostics.n_iter,
+        "converged": detector.diagnostics.converged,
+        "states": detector.predict_filtered(features),
+    }
+
+
+def segment_figures(stats: dict, n_bars: int) -> dict:
+    """Gross, cost and net totals for one segment, plus per-trade gross and its t-stat.
+
+    The pipeline reports net PnL and costs (rounded to four decimals); gross
+    is their sum. The t-statistic of the mean per-bar gross PnL is the
+    annualized gross Sharpe with the annualization undone.
+    """
+    gross = stats["total_pnl"] + stats["total_costs"]
+    n_trades = stats["n_trades"]
+    bars_per_year = 365.0 * 24 * 3600 * 1e6 / SAMPLE_INTERVAL_US
+    return {
+        "trades": n_trades,
+        "gross": gross,
+        "costs": stats["total_costs"],
+        "net": stats["total_pnl"],
+        "gross_bps_per_trade": gross / n_trades * 1e4 if n_trades else 0.0,
+        "gross_t": stats["sharpe_ratio_gross"] * np.sqrt(n_bars / bars_per_year),
+    }
+
+
+def agreement(states: np.ndarray, reference: np.ndarray) -> float:
+    """Share of bars on which two label sequences are equal."""
+    return float(np.mean(states == reference))
+
+
+def relabelled_agreement(states: np.ndarray, reference: np.ndarray, n_states: int = 3) -> float:
+    """Best agreement over every renaming of the labels in *states*.
+
+    Separates restarts that found the same grouping under other names from
+    restarts that found a different grouping.
+    """
+    return max(
+        agreement(np.asarray(names)[states], reference) for names in permutations(range(n_states))
+    )
+
+
+def print_backtest(stats: dict, n_rows: int) -> None:
+    split = stats["split_index"]
+    segments = (
+        ("in-sample", stats["in_sample"], split),
+        ("held-out", stats["out_of_sample"], n_rows - split),
+    )
+    print(f"Backtest (log-return units; {FEE_BPS} bps fee + {SLIPPAGE_BPS} bps slippage per side)")
+    print(
+        f"{'segment':<10} {'bars':>6} {'trades':>6} {'gross':>8} {'costs':>8} {'net':>8} "
+        f"{'gross bps/trade':>15} {'gross t-stat':>12}"
+    )
+    for name, segment, n_bars in segments:
+        fig = segment_figures(segment, n_bars)
+        print(
+            f"{name:<10} {n_bars:>6} {fig['trades']:>6} {fig['gross']:>+8.4f} "
+            f"{fig['costs']:>8.4f} {fig['net']:>+8.4f} "
+            f"{fig['gross_bps_per_trade']:>+15.2f} {fig['gross_t']:>+12.2f}"
+        )
+
+
+def print_restarts(fits: list[dict], pipeline_states: np.ndarray, split: int) -> None:
+    best = max(fits, key=lambda fit: fit["log_likelihood"])
+    print("Restarts (train-segment fit; labels compared with the best restart)")
+    print(
+        f"{'seed':>4} {'log-likelihood':>15} {'iterations':>10} {'converged':>9} "
+        f"{'same, train':>11} {'same, held-out':>14} "
+        f"{'relabelled, all':>15}"
+    )
+    for fit in fits:
+        train = agreement(fit["states"][:split], best["states"][:split])
+        held_out = agreement(fit["states"][split:], best["states"][split:])
+        print(
+            f"{fit['seed']:>4} {fit['log_likelihood']:>15.2f} {fit['n_iter']:>10} "
+            f"{fit['converged']!s:>9} {train:>11.2%} {held_out:>14.2%} "
+            f"{relabelled_agreement(fit['states'], best['states']):>15.2%}"
+        )
+    print(
+        f"Best restart (seed {best['seed']}) vs pipeline states: "
+        f"{agreement(best['states'], pipeline_states):.2%} equal"
+    )
+
+
+def main() -> None:
+    # Inherited by the spawned workers, which import NumPy after this point.
+    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[var] = "1"
+
+    with tempfile.TemporaryDirectory() as data_dir:
+        generate_realistic_data(SYMBOL, START, output_dir=Path(data_dir), seed=DATA_SEED)
+        workers = min(4, os.cpu_count() or 1)
+        with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+            pipeline_run = pool.submit(run_default_pipeline, data_dir)
+
+            snapshots = load_snapshots_directory(
+                data_dir, symbol=SYMBOL, sample_interval_us=SAMPLE_INTERVAL_US
+            )
+            split = int(len(snapshots) * TRAIN_FRAC)
+            features = build_feature_matrix(
+                snapshots,
+                standardize=False,
+                vpin_bucket_volume=estimate_vpin_bucket_volume(snapshots.iloc[:split]),
+            )[HMM_FEATURE_COLS]
+            restarts = [
+                pool.submit(fit_restart, features, split, HMM_SEED + i) for i in range(N_RESTARTS)
+            ]
+            fits = [future.result() for future in restarts]
+            result = pipeline_run.result()
+
+    print(
+        f"Data: data/generate_realistic.py, seed {DATA_SEED}, {START} to {END}, "
+        f"{len(snapshots)} snapshots {SNAPSHOT_INTERVAL_S} s apart"
+    )
+    print()
+    print_backtest(result["stats"], len(snapshots))
+    print()
+    print_restarts(fits, result["states"], split)
+
+
+if __name__ == "__main__":
+    main()
