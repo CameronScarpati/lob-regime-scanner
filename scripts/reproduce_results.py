@@ -1,11 +1,13 @@
-"""Print the backtest and restart figures behind docs/results.md.
+"""Print the backtest, regime and restart figures behind docs/results.md.
 
 Generates the synthetic snapshot files from ``data/generate_realistic.py``
 (fixed seed) in a temporary directory, runs the default pipeline on them with
 the settings the dashboard command uses, and prints:
 
 1. gross and net backtest results for the in-sample and held-out segments;
-2. the HMM fit from each random restart, compared with the best one.
+2. mean features and run lengths per regime for the same two segments, and
+   the fitted transition matrix;
+3. the HMM fit from each random restart, compared with the best one.
 
 The pipeline keeps only its best restart, so the restarts are refitted here
 one at a time on the same features, using the same seeds. The last line
@@ -44,7 +46,7 @@ from dashboard import pipeline
 from data.generate_realistic import SNAPSHOT_INTERVAL_S, generate_realistic_data
 from src.data_loader import load_snapshots_directory
 from src.features import HMM_FEATURE_COLS, build_feature_matrix, estimate_vpin_bucket_volume
-from src.hmm_model import REGIME_LABELS, RegimeDetector
+from src.hmm_model import REGIME_LABELS, RegimeDetector, _compute_durations
 
 SYMBOL = "BTCUSDT"
 START, END = "2025-02-01", "2025-02-03"
@@ -54,6 +56,15 @@ N_RESTARTS = 10  # what run_pipeline passes to RegimeDetector.fit
 TRAIN_FRAC = 0.7
 SAMPLE_INTERVAL_US = 1_000_000  # the dashboard's default --sample-interval
 FEE_BPS, SLIPPAGE_BPS = 5.5, 0.5
+# Feature means printed per regime: column, heading, format
+REGIME_COLUMNS = (
+    ("spread_bps", "spread bps", ".4f"),
+    ("vpin", "VPIN", ".4f"),
+    ("kyles_lambda", "lambda", ".3f"),
+    ("rvol_60s", "60-bar vol", ".6f"),
+    ("ofi_cks_1", "OFI", "+.3f"),
+    ("ret_autocorr_1", "lag-1 autocorr", "+.4f"),
+)
 T_CRITICAL = 1.96  # two-sided 5% level, normal approximation
 
 
@@ -69,7 +80,11 @@ def run_default_pipeline(data_dir: str) -> dict:
         fee_bps=FEE_BPS,
         slippage_bps=SLIPPAGE_BPS,
     )
-    return {"stats": result["backtest_stats"], "states": result["hmm"]["states"]}
+    return {
+        "stats": result["backtest_stats"],
+        "states": result["hmm"]["states"],
+        "transition_matrix": result["hmm"]["transition_matrix"],
+    }
 
 
 def fit_restart(features: pd.DataFrame, split: int, seed: int) -> dict:
@@ -160,6 +175,33 @@ def print_backtest(stats: dict, n_rows: int) -> None:
         )
 
 
+def print_regimes(features: pd.DataFrame, states: np.ndarray, split: int) -> None:
+    print("Regime means by segment (filtered states; mean run length in seconds)")
+    headings = " ".join(f"{heading:>14}" for _, heading, _ in REGIME_COLUMNS)
+    print(f"{'segment':<10} {'regime':<9} {'bars':>6} {'mean run':>9} {headings}")
+    for name, rows in (("in-sample", slice(0, split)), ("held-out", slice(split, None))):
+        segment, labels = features.iloc[rows], states[rows]
+        runs = _compute_durations(labels, len(REGIME_LABELS))
+        for state, label in REGIME_LABELS.items():
+            chosen = segment[labels == state]
+            line = f"{name:<10} {label:<9} {len(chosen):>6}"
+            if len(chosen):
+                run_seconds = runs[state]["mean"] * SNAPSHOT_INTERVAL_S
+                means = " ".join(
+                    f"{format(chosen[column].mean(), spec):>14}"
+                    for column, _, spec in REGIME_COLUMNS
+                )
+                line += f" {run_seconds:>9.0f} {means}"
+            print(line)
+
+
+def print_transition_matrix(matrix: np.ndarray) -> None:
+    print("Transition matrix per bar (rows: from, columns: to)")
+    print(f"{'':<9}" + "".join(f"{label:>10}" for label in REGIME_LABELS.values()))
+    for label, row in zip(REGIME_LABELS.values(), matrix, strict=True):
+        print(f"{label:<9}" + "".join(f"{value:>10.5f}" for value in row))
+
+
 def print_restarts(fits: list[dict], pipeline_states: np.ndarray, split: int) -> None:
     best = max(fits, key=lambda fit: fit["log_likelihood"])
     print("Restarts (train-segment fit; labels compared with the best restart)")
@@ -215,6 +257,10 @@ def main() -> None:
     print_selection()
     print()
     print_backtest(result["stats"], len(snapshots))
+    print()
+    print_regimes(features, result["states"], split)
+    print()
+    print_transition_matrix(result["transition_matrix"])
     print()
     print_restarts(fits, result["states"], split)
 

@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "reproduce_results.py"
@@ -87,3 +88,20 @@ def test_backtest_table_puts_the_verdict_beside_each_t_statistic(script, capsys)
     in_sample, held_out = capsys.readouterr().out.splitlines()[-2:]
     assert in_sample.startswith("in-sample") and "+3.00  distinguishable" in in_sample
     assert held_out.startswith("held-out") and "+0.39  not distinguishable" in held_out
+
+
+def test_regime_table_keeps_the_segments_apart(script, capsys):
+    features = pd.DataFrame({column: np.arange(8.0) for column, _, _ in script.REGIME_COLUMNS})
+    states = np.array([0, 0, 1, 1, 2, 2, 2, 2])
+    script.print_regimes(features, states, split=4)
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()[2:]]
+    assert [row[:3] for row in rows] == [
+        ["in-sample", "Quiet", "2"],
+        ["in-sample", "Trending", "2"],
+        ["in-sample", "Toxic", "0"],
+        ["held-out", "Quiet", "0"],
+        ["held-out", "Trending", "0"],
+        ["held-out", "Toxic", "4"],
+    ]
+    assert rows[0][3:5] == ["10", "0.5000"]  # two 5 s bars; mean of 0 and 1
+    assert rows[5][3:5] == ["20", "5.5000"]  # four 5 s bars; mean of 4 to 7

@@ -1,12 +1,18 @@
 # Results
 
-This document summarizes what the LOB Regime Scanner produces when run on the
-synthetic and free sample data included with the project. Everything here is
-qualitative and illustrative. The default pipeline is walk-forward (fit on the
-first 70%, headline statistics on the held-out 30%, net of costs), but the
-sample is a single instrument over a short window, so nothing here has been
-validated at scale on real market data. Read the **Scope and Limitations**
-section of the README before reading anything quantitative into these notes.
+This document summarizes one run of the default pipeline on the synthetic data
+from `data/generate_realistic.py`. Every figure below is printed by:
+
+```bash
+python scripts/reproduce_results.py
+```
+
+The run uses one parameter set, the repository defaults, with no parameter
+search. The last 30% of bars is held out of the feature scaler, the VPIN bucket
+size, the HMM fit and the choice of restart. The data is a single simulated
+instrument over a short window, so nothing here has been validated on real
+market data. Read the **Scope and Limitations** section of the README before
+reading anything quantitative into these notes.
 
 ---
 
@@ -14,66 +20,85 @@ section of the README before reading anything quantitative into these notes.
 
 A BIC/AIC sweep over *K* ∈ {2, 3, 4, 5} states is implemented (`select_model` in
 `src/hmm_model.py`). The default pipeline uses **K = 3**, chosen for
-interpretability: three states map naturally onto a calm / directional /
-stressed reading of the order book, and adding states tends to split existing
-regimes rather than reveal new structure. K = 3 is a modeling choice, not a
-claim that three is provably optimal on any particular dataset.
+interpretability: three states map onto a calm / directional / stressed reading
+of the order book. K = 3 is a modeling choice, not a claim that three is optimal
+on any particular dataset.
 
-The 3-state model typically converges well within the 200-iteration EM cap, and
-multiple random restarts land on consistent state decompositions on the sample
-data.
+All ten random restarts converge, in 9 to 32 iterations against a cap of 200.
+They do not all reach the same solution:
+
+- Eight of the ten reach one optimum, with log-likelihood -250132.59.
+- One restart, seed 46, reaches a higher training log-likelihood, -250003.01, and
+  is the one the pipeline keeps. No other restart finds it. The eight give the
+  same label as this one on 98.44% of bars.
+- One restart, seed 45, stops at -257222.31. Even after its states are renamed to
+  match as well as possible, it agrees with the selected fit on 92.81% of bars.
 
 ---
 
 ## 2. Regime Characteristics
 
 After fitting, the three states are sorted by covariance trace (a variance
-proxy) and labeled Quiet, Trending, and Toxic. On the synthetic and sample data
-they separate along intuitive lines:
+proxy) and labeled Quiet, Trending, and Toxic. The names are an interpretation;
+the order is the only thing the sort guarantees. Means by regime:
 
-- **Quiet** (lowest variance): tighter spreads, balanced order flow, near-zero
-  return autocorrelation.
-- **Trending** (moderate variance): directional order flow imbalance and
-  positive short-horizon return autocorrelation, a momentum signature.
-- **Toxic** (highest variance): wider spreads, elevated VPIN, and negative
-  return autocorrelation, a mean-reversion signature.
+| Segment | Regime | Bars | Spread (bps) | 60-bar volatility | OFI | Lag-1 autocorrelation |
+|---------|--------|-----:|-------------:|------------------:|----:|----------------------:|
+| In-sample | Quiet | 15722 | 0.0255 | 0.000260 | +0.063 | -0.0125 |
+| In-sample | Trending | 19476 | 0.0260 | 0.000343 | +0.010 | +0.0018 |
+| In-sample | Toxic | 1090 | 0.0269 | 0.001074 | -0.680 | +0.1311 |
+| Held-out | Quiet | 0 | | | | |
+| Held-out | Trending | 14528 | 0.0265 | 0.000426 | +0.030 | -0.0044 |
+| Held-out | Toxic | 1024 | 0.0264 | 0.000472 | +0.319 | +0.0437 |
 
-The *direction* of these differences is the point, not any specific magnitude.
-The exact values depend entirely on the data fed in, and the synthetic generator
-is tuned to produce regime-like behavior, so the separation should be read as
-"the model recovers the structure built into the synthetic data," not as a
-measured property of real markets.
+- **Volatility** rises from Quiet to Trending to Toxic in-sample, and from
+  Trending to Toxic held-out.
+- **Spread** rises in the same order in-sample, by about a thousandth of a basis
+  point per step, and does not widen in Toxic held-out. The generator draws the
+  spread from one distribution at every step, whatever the volatility.
+- **Return autocorrelation** is close to zero in Trending, so that state shows no
+  momentum signature. It is positive in Toxic in both segments, so that state
+  shows no mean-reversion signature.
+- **Quiet** does not appear in the held-out segment at all.
+
+The values depend entirely on the data fed in and say nothing about real markets.
 
 ---
 
 ## 3. VPIN and Kyle's Lambda by Regime
 
 VPIN (volume-synchronized probability of informed trading) and Kyle's lambda (a
-rolling price-impact estimate) are computed as additional microstructure
-features. On the sample data, both tend to run higher in the highest-variance
-(Toxic) state than in the Quiet state, which is the direction adverse-selection
-theory would predict.
+rolling price-impact estimate) are two of the features the model is fitted on.
 
-Two honest caveats:
+| Segment | Regime | VPIN | Kyle's lambda |
+|---------|--------|-----:|--------------:|
+| In-sample | Quiet | 0.3005 | 1.471 |
+| In-sample | Trending | 0.3216 | 1.891 |
+| In-sample | Toxic | 0.3243 | 5.205 |
+| Held-out | Trending | 0.3120 | 2.316 |
+| Held-out | Toxic | 0.3234 | 2.462 |
 
-- In the default pipeline, trade-side data is usually absent, so VPIN and Kyle's
-  lambda fall back to proxies derived from top-of-book quantities rather than
-  true signed trade flow. They are coarse.
-- Any statement that VPIN "leads" Toxic transitions by a specific number of
-  seconds would be a property of the synthetic data, not a validated empirical
-  finding, so no lead time is claimed here.
+Both are higher in Toxic than in the other states in each segment. Two caveats:
+
+- Snapshot files carry no trades, so VPIN and Kyle's lambda fall back to proxies
+  derived from top-of-book quantities rather than true signed trade flow. They
+  are coarse. [Methodology](methodology.md) describes what each one measures.
+- No claim is made that VPIN leads Toxic transitions.
 
 ---
 
 ## 4. Regime Transition Dynamics
 
-The learned transition matrix is strongly diagonal: each state tends to persist
-rather than flip every step, which is the behavior the HMM's transition
-structure is designed to capture, and the main reason an HMM is preferable to a
-memoryless volatility threshold. Regime durations vary by state, with the
-lowest-variance state generally the most persistent. Specific persistence
-probabilities and durations depend on the data and are not reported as fixed
-numbers.
+The fitted transition matrix is strongly diagonal: the per-bar probability of
+staying is 0.99974 for Quiet, 0.99955 for Trending and 0.99557 for Toxic.
+
+| Segment | Quiet mean run (s) | Trending mean run (s) | Toxic mean run (s) |
+|---------|-------------------:|----------------------:|-------------------:|
+| In-sample | 11230 | 5410 | 545 |
+| Held-out | none | 1453 | 104 |
+
+Quiet is the most persistent state in-sample. Runs are shorter in the held-out
+segment for both states that appear there.
 
 ---
 
@@ -84,46 +109,37 @@ Quiet-to-Trending transition in the order-flow direction, flatten on Toxic
 detection. It is a visualization aid, not a strategy.
 
 The backtest runs on causally decoded states (filtered, not smoothed; see
-methodology Section 2.3), applies next-bar execution, charges taker fees plus
-slippage on every unit of turnover, annualizes from the actual bar interval,
-and reports its headline statistics on the held-out walk-forward segment (with
-in-sample and gross-of-cost figures alongside). Even so, one 70/30 split on a
-short single-instrument sample with naive fill assumptions is not a validation,
-so no Sharpe ratio is reproduced here. The purpose of the backtest is to show
-that the regime labels move with returns in a structured way, not to claim
-alpha.
+methodology Section 2.3), applies next-bar execution, and charges a 5.5 bps fee
+plus 0.5 bps slippage per side. PnL is in log-return units:
 
-One qualitative result is worth stating plainly, because it is the most useful
-thing the exercise produced: on the sample data the naive regime-flipping rule
-looks positive **gross** of costs and turns **negative once fees and slippage
-are charged**. A rule that re-enters on every Quiet-to-Trending transition
-simply does not clear roughly 6 bps per side. That sign flip, not any Sharpe
-number, is the honest takeaway.
+| Segment | Trades | Gross | Costs | Net | Gross per trade (bps) | Gross t-statistic |
+|---------|-------:|------:|------:|----:|----------------------:|------------------:|
+| In-sample | 20 | -0.0045 | 0.0240 | -0.0285 | -2.25 | -0.73 |
+| Held-out | 32 | +0.0025 | 0.0384 | -0.0359 | +0.78 | +0.39 |
+
+The rule loses money after costs in both segments. Before costs, neither figure
+can be told apart from zero at the 5% level, so the positive held-out gross
+figure is not evidence of an edge. The held-out result is one split of one short
+simulated sample with naive fill assumptions.
 
 ---
 
 ## 6. HMM vs a Simple Threshold
 
-The HMM is compared against a memoryless volatility-threshold classifier
-(`compare_threshold_regimes`). The qualitative advantage of the HMM is
-structural: it models the features jointly and builds persistence into the
-transition matrix, so its regimes are more stable over time than a threshold
-that flips on single-feature noise. This is a design argument, supported by the
-comparison utility, rather than a tuned performance number.
+`compare_threshold_regimes` compares the HMM's regimes with those of a
+memoryless threshold classifier. The run above does not include that comparison,
+so no result is reported here.
 
 ---
 
 ## Summary
 
-On synthetic and sample order book data, the Gaussian HMM recovers three
-interpretable states (Quiet, Trending, Toxic) that differ in volatility, spread,
-and return autocorrelation in the directions microstructure intuition would
-predict. The project demonstrates the mechanics end to end: feature
-construction, HMM fitting and causal filtered decoding (the Viterbi path is
-also computed but not displayed), regime-conditional analysis, and an
-interactive dashboard.
+On this synthetic data the HMM separates bars mainly by volatility. The Trending
+and Toxic labels do not carry the momentum and mean-reversion behavior their
+names suggest, the restarts do not all agree, and the trading rule loses money
+after costs both in-sample and held-out.
 
-It is a learning project. The regimes have not been validated at scale on real
-market data, the walk-forward backtest covers one short single-instrument
-sample with stylized fills and costs, and the numbers it produces should not
-be read as evidence of a tradeable signal.
+It is a learning project. The mechanics run end to end (feature construction, HMM
+fitting, causal filtered decoding, a backtest with costs and an interactive
+dashboard), but the regimes have not been validated on real market data and the
+numbers should not be read as evidence of a tradeable signal.
