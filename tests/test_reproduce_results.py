@@ -42,3 +42,41 @@ def test_agreement_separates_renamed_labels_from_a_different_grouping(script):
     assert script.agreement(renamed, reference) == 0.0
     assert script.relabelled_agreement(renamed, reference) == 1.0
     assert script.relabelled_agreement(np.zeros(6, dtype=int), reference) == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("t_stat", [0.39, -0.73, 1.95, -1.95])
+def test_small_t_statistics_are_not_distinguishable_from_zero(script, t_stat):
+    assert script.significance(t_stat) == "not distinguishable from zero at 5%"
+
+
+@pytest.mark.parametrize("t_stat", [1.96, -1.96, 4.0])
+def test_large_t_statistics_are_distinguishable_from_zero(script, t_stat):
+    assert script.significance(t_stat) == "distinguishable from zero at 5%"
+
+
+def test_selection_lines_state_search_restarts_and_holdout(script, capsys):
+    script.print_selection()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Parameter sets run: 1 (the repository defaults, no parameter search)"
+    assert lines[1] == "HMM restarts: 10, best one chosen on training likelihood only"
+    assert lines[2].startswith("Held out: the last 30% of bars, not used by")
+    for step in ("scaler", "VPIN bucket size", "HMM fit", "restart choice"):
+        assert step in lines[2]
+
+
+def test_backtest_table_puts_the_verdict_beside_each_t_statistic(script, capsys):
+    scale = np.sqrt(365.0 * 24 * 3600 * 1e6 / script.SAMPLE_INTERVAL_US / 500)
+
+    def segment(t_stat):
+        return {
+            "total_pnl": -0.02,
+            "total_costs": 0.03,
+            "n_trades": 10,
+            "sharpe_ratio_gross": t_stat * scale,
+        }
+
+    stats = {"split_index": 500, "in_sample": segment(3.0), "out_of_sample": segment(0.39)}
+    script.print_backtest(stats, n_rows=1000)
+    in_sample, held_out = capsys.readouterr().out.splitlines()[-2:]
+    assert in_sample.startswith("in-sample") and "+3.00  distinguishable" in in_sample
+    assert held_out.startswith("held-out") and "+0.39  not distinguishable" in held_out

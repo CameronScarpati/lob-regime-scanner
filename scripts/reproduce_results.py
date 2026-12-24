@@ -11,6 +11,16 @@ The pipeline keeps only its best restart, so the restarts are refitted here
 one at a time on the same features, using the same seeds. The last line
 checks that the best of them gives the states the pipeline reported.
 
+How the figures were chosen:
+
+- one parameter set, the repository defaults, with no parameter search;
+- ten HMM restarts, with the best one picked on training likelihood only;
+- the last 30% of bars is held out of the feature scaler, the VPIN bucket
+  size, the HMM fit and the restart choice;
+- each gross t-statistic is printed with whether it can be told apart from
+  zero at the 5% level (two-sided, |t| >= 1.96). It treats bars as
+  independent.
+
 Run with ``python scripts/reproduce_results.py``. ``data/raw/`` is not read or
 written.
 """
@@ -44,6 +54,7 @@ N_RESTARTS = 10  # what run_pipeline passes to RegimeDetector.fit
 TRAIN_FRAC = 0.7
 SAMPLE_INTERVAL_US = 1_000_000  # the dashboard's default --sample-interval
 FEE_BPS, SLIPPAGE_BPS = 5.5, 0.5
+T_CRITICAL = 1.96  # two-sided 5% level, normal approximation
 
 
 def run_default_pipeline(data_dir: str) -> dict:
@@ -96,6 +107,23 @@ def segment_figures(stats: dict, n_bars: int) -> dict:
     }
 
 
+def significance(t_stat: float) -> str:
+    """Say whether a t-statistic can be told apart from zero at the 5% level."""
+    if abs(t_stat) >= T_CRITICAL:
+        return "distinguishable from zero at 5%"
+    return "not distinguishable from zero at 5%"
+
+
+def print_selection() -> None:
+    held_out = f"{1 - TRAIN_FRAC:.0%}"
+    print("Parameter sets run: 1 (the repository defaults, no parameter search)")
+    print(f"HMM restarts: {N_RESTARTS}, best one chosen on training likelihood only")
+    print(
+        f"Held out: the last {held_out} of bars, not used by the feature scaler, "
+        "the VPIN bucket size, the HMM fit or the restart choice"
+    )
+
+
 def agreement(states: np.ndarray, reference: np.ndarray) -> float:
     """Share of bars on which two label sequences are equal."""
     return float(np.mean(states == reference))
@@ -121,14 +149,15 @@ def print_backtest(stats: dict, n_rows: int) -> None:
     print(f"Backtest (log-return units; {FEE_BPS} bps fee + {SLIPPAGE_BPS} bps slippage per side)")
     print(
         f"{'segment':<10} {'bars':>6} {'trades':>6} {'gross':>8} {'costs':>8} {'net':>8} "
-        f"{'gross bps/trade':>15} {'gross t-stat':>12}"
+        f"{'gross bps/trade':>15} {'gross t-stat':>12}  5% level"
     )
     for name, segment, n_bars in segments:
         fig = segment_figures(segment, n_bars)
         print(
             f"{name:<10} {n_bars:>6} {fig['trades']:>6} {fig['gross']:>+8.4f} "
             f"{fig['costs']:>8.4f} {fig['net']:>+8.4f} "
-            f"{fig['gross_bps_per_trade']:>+15.2f} {fig['gross_t']:>+12.2f}"
+            f"{fig['gross_bps_per_trade']:>+15.2f} {fig['gross_t']:>+12.2f}  "
+            f"{significance(fig['gross_t'])}"
         )
 
 
@@ -184,6 +213,7 @@ def main() -> None:
         f"Data: data/generate_realistic.py, seed {DATA_SEED}, {START} to {END}, "
         f"{len(snapshots)} snapshots {SNAPSHOT_INTERVAL_S} s apart"
     )
+    print_selection()
     print()
     print_backtest(result["stats"], len(snapshots))
     print()
