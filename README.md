@@ -24,11 +24,7 @@
 </p>
 
 <p align="center"><i>
-  Pipeline output on synthetic data: three days of order book snapshots from <code>data/generate_realistic.py</code>, not market data
-  (the header reads "Tardis" because the files use that format). The HMM is fitted on the first 70%; probabilities are causal
-  (filtered) and the transition matrix is the fitted one. The performance bar covers the held-out 30%, with next-bar execution, net of
-  5.5 bps fee and 0.5 bps slippage per side; the rule loses money. Snapshots are 5 s apart but the dashboard assumes its 1 s sampling
-  setting, so the Sharpe is overstated in magnitude by about &radic;5 and the average regime durations are counts of 5 s bars.
+  Pipeline output on synthetic data from <code>data/generate_realistic.py</code>, not market data.
 </i></p>
 
 Reproduce the image: `python data/generate_realistic.py`, then `REACT_VERSION=19.2.4 python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050` (`REACT_VERSION` is needed with dash-mantine-components 3).

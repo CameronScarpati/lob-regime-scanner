@@ -18,14 +18,14 @@ def script():
 
 
 def test_segment_figures_recover_gross_from_net_and_costs(script):
-    bars_per_year = 365.0 * 24 * 3600 * 1e6 / script.SAMPLE_INTERVAL_US
+    bars_per_year = 365.0 * 24 * 3600 / 5
     stats = {
         "total_pnl": -0.02,
         "total_costs": 0.03,
         "n_trades": 10,
         "sharpe_ratio_gross": 2.0 * np.sqrt(bars_per_year / 400),
     }
-    figures = script.segment_figures(stats, n_bars=400)
+    figures = script.segment_figures(stats, n_bars=400, bars_per_year=bars_per_year)
     assert figures["gross"] == pytest.approx(0.01)
     assert figures["gross_bps_per_trade"] == pytest.approx(10.0)
     assert figures["gross_t"] == pytest.approx(2.0)
@@ -33,7 +33,8 @@ def test_segment_figures_recover_gross_from_net_and_costs(script):
 
 def test_segment_figures_without_trades(script):
     stats = {"total_pnl": 0.0, "total_costs": 0.0, "n_trades": 0, "sharpe_ratio_gross": 0.0}
-    assert script.segment_figures(stats, n_bars=100)["gross_bps_per_trade"] == 0.0
+    figures = script.segment_figures(stats, n_bars=100, bars_per_year=1000.0)
+    assert figures["gross_bps_per_trade"] == 0.0
 
 
 def test_agreement_separates_renamed_labels_from_a_different_grouping(script):
@@ -65,7 +66,8 @@ def test_selection_lines_state_search_restarts_and_holdout(script, capsys):
 
 
 def test_backtest_table_puts_the_verdict_beside_each_t_statistic(script, capsys):
-    scale = np.sqrt(365.0 * 24 * 3600 * 1e6 / script.SAMPLE_INTERVAL_US / 500)
+    bars_per_year = 365.0 * 24 * 3600 / 5
+    scale = np.sqrt(bars_per_year / 500)
 
     def segment(t_stat):
         return {
@@ -75,7 +77,12 @@ def test_backtest_table_puts_the_verdict_beside_each_t_statistic(script, capsys)
             "sharpe_ratio_gross": t_stat * scale,
         }
 
-    stats = {"split_index": 500, "in_sample": segment(3.0), "out_of_sample": segment(0.39)}
+    stats = {
+        "split_index": 500,
+        "bars_per_year": bars_per_year,
+        "in_sample": segment(3.0),
+        "out_of_sample": segment(0.39),
+    }
     script.print_backtest(stats, n_rows=1000)
     in_sample, held_out = capsys.readouterr().out.splitlines()[-2:]
     assert in_sample.startswith("in-sample") and "+3.00  distinguishable" in in_sample

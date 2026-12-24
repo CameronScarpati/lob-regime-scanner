@@ -87,7 +87,7 @@ def fit_restart(features: pd.DataFrame, split: int, seed: int) -> dict:
     }
 
 
-def segment_figures(stats: dict, n_bars: int) -> dict:
+def segment_figures(stats: dict, n_bars: int, bars_per_year: float) -> dict:
     """Gross, cost and net totals for one segment, plus per-trade gross and its t-stat.
 
     The pipeline reports net PnL and costs (rounded to four decimals); gross
@@ -96,7 +96,6 @@ def segment_figures(stats: dict, n_bars: int) -> dict:
     """
     gross = stats["total_pnl"] + stats["total_costs"]
     n_trades = stats["n_trades"]
-    bars_per_year = 365.0 * 24 * 3600 * 1e6 / SAMPLE_INTERVAL_US
     return {
         "trades": n_trades,
         "gross": gross,
@@ -152,7 +151,7 @@ def print_backtest(stats: dict, n_rows: int) -> None:
         f"{'gross bps/trade':>15} {'gross t-stat':>12}  5% level"
     )
     for name, segment, n_bars in segments:
-        fig = segment_figures(segment, n_bars)
+        fig = segment_figures(segment, n_bars, stats["bars_per_year"])
         print(
             f"{name:<10} {n_bars:>6} {fig['trades']:>6} {fig['gross']:>+8.4f} "
             f"{fig['costs']:>8.4f} {fig['net']:>+8.4f} "

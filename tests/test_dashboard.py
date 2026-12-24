@@ -287,3 +287,64 @@ class TestPipeline:
         from dashboard.pipeline import NoDataError
 
         assert issubclass(NoDataError, Exception)
+
+
+# ---------------------------------------------------------------------------
+# Header and summary labels
+# ---------------------------------------------------------------------------
+
+
+class TestLabelsDescribeTheLoadedData:
+    @staticmethod
+    def _page_text(monkeypatch, exchanges, freq="5s") -> str:
+        """Render the layout for a pipeline result with the given provenance."""
+        import json
+
+        from plotly.utils import PlotlyJSONEncoder
+
+        from dashboard import app as app_mod
+
+        data = generate_all(n_timestamps=60, freq=freq)
+        # Two Quiet runs of 20 bars, one Trending run of 10, one Toxic run of 10
+        data["hmm"]["states"] = np.repeat([0, 1, 0, 2], [20, 10, 20, 10])
+        data["exchanges"] = exchanges
+        monkeypatch.setattr(app_mod, "load_data", lambda args: data)
+        args = app_mod.parse_args(["--symbol", "BTCUSDT"])
+        return json.dumps(app_mod.create_app(args).layout, cls=PlotlyJSONEncoder)
+
+    def test_generated_files_are_not_labelled_tardis(self, monkeypatch):
+        page = self._page_text(monkeypatch, ["synthetic"])
+        assert '"Synthetic generator (BTCUSDT)"' in page
+        assert "Tardis (" not in page
+
+    def test_downloaded_files_name_the_exchange(self, monkeypatch):
+        assert '"Tardis, bybit (BTCUSDT)"' in self._page_text(monkeypatch, ["bybit"])
+
+    def test_files_without_provenance_are_not_given_one(self, monkeypatch):
+        assert '"Unlabelled files (BTCUSDT)"' in self._page_text(monkeypatch, [])
+
+    def test_mixed_files_name_every_source(self, monkeypatch):
+        page = self._page_text(monkeypatch, ["bybit", "synthetic"])
+        assert '"Tardis, bybit + Synthetic generator (BTCUSDT)"' in page
+
+    def test_durations_are_seconds(self, monkeypatch):
+        """20 bars of 5 s are 100 s, and 10 bars are 50 s."""
+        page = self._page_text(monkeypatch, ["synthetic"])
+        assert '"100s"' in page
+        assert page.count('"50s"') == 2
+
+    def test_interval_is_the_bar_spacing(self, monkeypatch):
+        page = self._page_text(monkeypatch, ["synthetic"])
+        assert '"5000ms"' in page
+        assert '"1000ms"' not in page
+
+
+class TestSourceTravelsWithTheFiles:
+    def test_generated_files_are_marked_synthetic(self, tmp_path, monkeypatch):
+        from data import generate_realistic
+        from src.data_loader import load_snapshots_directory
+
+        monkeypatch.setattr(generate_realistic, "SNAPSHOT_INTERVAL_S", 600)
+        generate_realistic.generate_realistic_data(n_days=1, output_dir=tmp_path)
+        snapshots = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+        assert set(snapshots["exchange"]) == {"synthetic"}

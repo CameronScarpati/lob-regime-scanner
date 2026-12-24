@@ -220,6 +220,7 @@ def load_snapshots(
     Returns:
         DataFrame with columns:
             timestamp: int64 (microseconds since epoch)
+            exchange: str, as named in the file ("" if it names none)
             mid_price: float64
             spread: float64
             bid_price_1..N, bid_qty_1..N: float64
@@ -280,6 +281,8 @@ def load_snapshots(
         result[f"ask_qty_{i + 1}"] = ask_q
         result[f"bid_price_{i + 1}"] = bid_p
         result[f"bid_qty_{i + 1}"] = bid_q
+
+    result["exchange"] = df["exchange"].values if "exchange" in df.columns else ""
 
     # Compute mid_price and spread from best bid/ask
     result["mid_price"] = (result["bid_price_1"] + result["ask_price_1"]) / 2.0

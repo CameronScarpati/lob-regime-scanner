@@ -12,6 +12,7 @@ import pytest
 
 from dashboard import pipeline as pipeline_mod
 from dashboard.pipeline import _resolve_split, run_pipeline
+from src.backtest import run_backtest
 from src.features import N_LEVELS
 
 
@@ -164,14 +165,28 @@ class TestInSampleMode:
 
 
 class TestAnnualization:
-    def test_sharpe_scales_with_sample_interval(self, monkeypatch):
-        """bars_per_year must follow the bar interval, not assume 1s bars."""
+    @staticmethod
+    def _bars_per_year(monkeypatch, bar_seconds: float, sample_interval_us: int) -> set[float]:
+        """Values of ``bars_per_year`` the pipeline hands to the backtest."""
         df = _make_snapshots()
+        df["timestamp"] = (df["timestamp"] * bar_seconds).astype(np.int64)
         monkeypatch.setattr(pipeline_mod, "_find_data_files", lambda *a, **k: pipeline_mod.DATA_DIR)
         monkeypatch.setattr(
             pipeline_mod, "load_snapshots_directory", lambda *a, **k: df.copy(deep=True)
         )
-        one_sec = run_pipeline(sample_interval_us=1_000_000)["backtest_stats"]["sharpe_ratio"]
-        hundred_ms = run_pipeline(sample_interval_us=100_000)["backtest_stats"]["sharpe_ratio"]
-        if one_sec != 0.0:
-            assert hundred_ms == pytest.approx(one_sec * np.sqrt(10), rel=0.02)
+        seen = []
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs["bars_per_year"])
+            return run_backtest(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline_mod, "run_backtest", spy)
+        stats = run_pipeline(sample_interval_us=sample_interval_us)["backtest_stats"]
+        assert stats["bars_per_year"] == seen[0]
+        return set(seen)
+
+    @pytest.mark.parametrize("bar_seconds", [0.1, 1, 5])
+    def test_follows_the_timestamps_not_the_sampling_setting(self, monkeypatch, bar_seconds):
+        """5 s snapshots loaded with a 1 s sampling setting are still 5 s bars."""
+        (seen,) = self._bars_per_year(monkeypatch, bar_seconds, sample_interval_us=1_000_000)
+        assert seen == pytest.approx(365 * 24 * 3600 / bar_seconds)

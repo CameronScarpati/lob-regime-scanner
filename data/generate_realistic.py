@@ -5,9 +5,12 @@ Produces CSV.gz files in the Tardis book_snapshot_25 format, simulating a
 visuals and pipeline stress testing.
 
 Each CSV row is a full book snapshot with columns:
-  timestamp, local_timestamp,
+  exchange, symbol, timestamp, local_timestamp,
   asks[0].price, asks[0].amount, ..., asks[24].price, asks[24].amount,
   bids[0].price, bids[0].amount, ..., bids[24].price, bids[24].amount
+
+The exchange column holds "synthetic", so a reader of the file can tell it
+from a Tardis download, which names the real exchange there.
 """
 
 import gzip
@@ -18,6 +21,9 @@ from pathlib import Path
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+# Value of the exchange column, where Tardis files name the exchange
+SYNTHETIC_EXCHANGE = "synthetic"
 
 RAW_DIR = Path(__file__).parent / "raw"
 
@@ -56,7 +62,7 @@ def _generate_book_levels(
 
 def _build_csv_header(n_levels: int) -> str:
     """Build the Tardis book_snapshot CSV header."""
-    cols = ["timestamp", "local_timestamp"]
+    cols = ["exchange", "symbol", "timestamp", "local_timestamp"]
     for i in range(n_levels):
         cols.append(f"asks[{i}].price")
         cols.append(f"asks[{i}].amount")
@@ -199,7 +205,7 @@ def generate_realistic_data(
         with gzip.open(out_path, "wt", encoding="utf-8") as f:
             f.write(header + "\n")
             for row in rows:
-                f.write(row + "\n")
+                f.write(f"{SYNTHETIC_EXCHANGE},{symbol},{row}\n")
 
         logger.info("Wrote %s (%d snapshots)", out_path.name, len(rows))
         paths.append(out_path)
