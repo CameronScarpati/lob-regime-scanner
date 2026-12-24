@@ -24,7 +24,7 @@ interpretability: three states map onto a calm / directional / stressed reading
 of the order book. K = 3 is a modeling choice, not a claim that three is optimal
 on any particular dataset.
 
-All ten random restarts converge, in 9 to 32 iterations against a cap of 200.
+All ten random restarts converge, in 9 to 32 iterations.
 They do not all reach the same solution:
 
 - Eight of the ten reach one optimum, with log-likelihood -250132.59.
@@ -53,9 +53,9 @@ the order is the only thing the sort guarantees. Means by regime:
 
 - **Volatility** rises from Quiet to Trending to Toxic in-sample, and from
   Trending to Toxic held-out.
-- **Spread** rises in the same order in-sample, by about a thousandth of a basis
-  point per step, and does not widen in Toxic held-out. The generator draws the
-  spread from one distribution at every step, whatever the volatility.
+- **Spread** rises in the same order in-sample and does not widen in Toxic
+  held-out. The generator draws the spread from one distribution at every step,
+  whatever the volatility.
 - **Return autocorrelation** is close to zero in Trending, so that state shows no
   momentum signature. It is positive in Toxic in both segments, so that state
   shows no mean-reversion signature.
@@ -134,8 +134,8 @@ so no result is reported here.
 
 ## Summary
 
-On this synthetic data the HMM separates bars mainly by volatility. The Trending
-and Toxic labels do not carry the momentum and mean-reversion behavior their
+On this synthetic data the regimes are ordered by volatility in each segment. The
+Trending and Toxic labels do not carry the momentum and mean-reversion behavior their
 names suggest, the restarts do not all agree, and the trading rule loses money
 after costs both in-sample and held-out.
 
