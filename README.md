@@ -27,7 +27,7 @@
   Pipeline output on synthetic data from <code>data/generate_realistic.py</code>, not market data.
 </i></p>
 
-Reproduce the image: `python data/generate_realistic.py`, then `REACT_VERSION=19.2.4 python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050` (`REACT_VERSION` is needed with dash-mantine-components 3).
+Reproduce the image: `python data/generate_realistic.py`, then `python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050`.
 Reproduce the gross, net and restart figures: `python scripts/reproduce_results.py` (about two minutes; prints to the terminal).
 
 <br>

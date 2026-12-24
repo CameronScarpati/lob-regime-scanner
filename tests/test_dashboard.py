@@ -348,3 +348,14 @@ class TestSourceTravelsWithTheFiles:
         generate_realistic.generate_realistic_data(n_days=1, output_dir=tmp_path)
         snapshots = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
         assert set(snapshots["exchange"]) == {"synthetic"}
+
+
+class TestReactVersion:
+    def test_served_page_loads_react_19(self):
+        """dash-mantine-components 3 shows only a notice on Dash's default React 18."""
+        from dashboard.app import server
+
+        page = server.test_client().get("/").get_data(as_text=True)
+        assert "react@19." in page
+        assert "react-dom@19." in page
+        assert "react@18." not in page

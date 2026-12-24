@@ -18,7 +18,7 @@ import sys
 
 import dash_mantine_components as dmc
 import numpy as np
-from dash import Dash, dcc
+from dash import Dash, _dash_renderer, dcc
 
 from dashboard._constants import PANEL_DESCRIPTIONS, REGIME_COLORS, REGIME_NAMES
 from dashboard.callbacks import register_callbacks
@@ -29,6 +29,10 @@ from dashboard.components.regime_probs import create_regime_probs_figure
 from data.generate_realistic import SYNTHETIC_EXCHANGE
 
 logger = logging.getLogger(__name__)
+
+# dash-mantine-components 3 requires React 19 and Dash loads React 18 unless
+# told otherwise. This has to run before the Dash app is created.
+_dash_renderer._set_react_version("19.2.4")
 
 
 # ---------------------------------------------------------------------------
