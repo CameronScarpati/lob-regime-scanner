@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from dashboard import pipeline as pipeline_mod
-from dashboard.pipeline import _resolve_split, run_pipeline
+from dashboard.pipeline import _bar_returns, _resolve_split, run_pipeline
 from src.backtest import run_backtest
 from src.features import N_LEVELS
 
@@ -301,3 +301,73 @@ def test_no_price_change_is_booked_across_missing_dates(
 
     first_bar_after_gap = int((snapshots["timestamp"] < pd.Timestamp("2024-02-01")).sum())
     assert abs(returns[first_bar_after_gap]) < 0.01
+
+
+# ---------------------------------------------------------------------------
+# Snapshots with an empty book side
+# ---------------------------------------------------------------------------
+
+N_ROWS = 300
+# With the fixed 40/40 regime cycle and the split at row 210, the held-out
+# segment is flat at row 255 and holds a position at row 290.
+FLAT_ROW = 255
+HOLDING_ROW = 290
+
+
+@pytest.fixture
+def run_with_empty_bids(raw_dir, write_rows, generated_rows, alternating_regimes):
+    """Run the pipeline with the whole bid side blank in one row, or in none."""
+
+    def run(row: int | None) -> dict:
+        rows = generated_rows.head(N_ROWS).copy()
+        if row is not None:
+            rows.loc[row, [c for c in rows.columns if c.startswith("bids[")]] = np.nan
+        write_rows(raw_dir, rows)
+        return run_pipeline("BTCUSDT", sample_interval_us=1_000_000)
+
+    return run
+
+
+def _non_finite(result: dict) -> list[str]:
+    """Names of the headline statistics that are NaN or infinite, plus the PnL curve."""
+    stats = result["backtest_stats"]
+    names = ["sharpe_ratio", "sharpe_ratio_gross", "max_drawdown", "hit_rate", "total_pnl"]
+    bad = [name for name in names if not np.isfinite(stats[name])]
+    if not np.isfinite(result["cumulative_pnl"]).all():
+        bad.append("cumulative_pnl")
+    return bad
+
+
+def test_statistics_are_finite_and_a_position_is_open_with_a_full_book(run_with_empty_bids):
+    result = run_with_empty_bids(None)
+
+    assert _non_finite(result) == []
+    # The PnL curve moves on the bar whose bids are blanked in the test below,
+    # which happens only while a position is open.
+    assert np.diff(result["cumulative_pnl"])[HOLDING_ROW - 1] != 0.0
+
+
+def test_statistics_are_finite_when_the_empty_side_falls_on_a_flat_bar(run_with_empty_bids):
+    assert _non_finite(run_with_empty_bids(FLAT_ROW)) == []
+
+
+def test_statistics_are_finite_when_a_book_side_is_empty_during_a_trade(run_with_empty_bids):
+    assert _non_finite(run_with_empty_bids(HOLDING_ROW)) == []
+
+
+def test_a_price_move_across_an_empty_bar_counts_and_can_stop_the_trade():
+    mid = pd.Series([100.0, 100.0, np.nan, 99.0, 99.0])
+    returns = _bar_returns(mid, np.zeros(5, dtype=bool))
+
+    np.testing.assert_allclose(returns, [0.0, 0.0, 0.0, np.log(0.99), 0.0])
+
+    result = run_backtest(np.full(5, 1), returns, np.ones(5), cooldown_bars=0, stop_loss=0.002)
+    # Entered on bar 1, stopped on bar 3, entered again on bar 4.
+    assert np.flatnonzero(result.pnl).tolist() == [1, 3, 4]
+
+
+def test_a_missing_mid_is_not_carried_across_a_gap():
+    mid = pd.Series([100.0, np.nan, np.nan, 90.0, 91.0])
+    gaps = np.array([False, False, True, False, False])
+
+    np.testing.assert_allclose(_bar_returns(mid, gaps), [0.0, 0.0, 0.0, 0.0, np.log(91 / 90)])

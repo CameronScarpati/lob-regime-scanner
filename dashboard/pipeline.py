@@ -51,9 +51,14 @@ def _resolve_split(n_rows: int, train_frac: float | None, n_states: int) -> int 
 
 
 def _bar_returns(mid: pd.Series, gaps: np.ndarray) -> np.ndarray:
-    """Log return over each bar, zero on the first bar and on each bar after a gap."""
-    log_mid = np.log(mid)
-    return log_mid.groupby(np.cumsum(gaps)).diff().fillna(0.0).to_numpy()
+    """Log return over each bar, zero on the first bar and on each bar after a gap.
+
+    A bar whose book has an empty side has no mid price. It keeps the last one,
+    so its return is zero and the next bar with a price carries the whole move.
+    """
+    stretch = np.cumsum(gaps)
+    log_mid = np.log(mid).groupby(stretch).ffill()
+    return log_mid.groupby(stretch).diff().fillna(0.0).to_numpy()
 
 
 class NoDataError(Exception):
