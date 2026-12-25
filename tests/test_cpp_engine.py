@@ -243,6 +243,26 @@ class TestBatchReconstruct:
 
         assert (row["bid_price_1"], row["bid_qty_1"], row["ask_qty_1"]) == (49.0, 7.0, 8.0)
 
+    @pytest.mark.parametrize("seed", range(10))
+    def test_cpp_matches_python_on_random_updates(self, seed):
+        """Few timestamps and few prices, so updates often share both."""
+        rng = np.random.default_rng(seed)
+        rows = []
+        for update_id in range(60):
+            kind = rng.choice(["snapshot", "delta"], p=[0.2, 0.8])
+            timestamp = 1000 + int(rng.integers(0, 15))
+            for _ in range(rng.integers(1, 6)):
+                side = rng.choice(["bid", "ask"])
+                price = float(rng.integers(95, 100) + (5 if side == "ask" else 0))
+                qty = float(rng.integers(0, 4))
+                rows.append((timestamp, kind, side, price, qty, update_id, update_id))
+        events = pd.DataFrame(
+            rows,
+            columns=["timestamp_us", "type", "side", "price", "qty", "update_id", "seq"],
+        )
+
+        _assert_same_books(events, n_levels=5)
+
 
 class TestBatchReconstructDirect:
     """Test the raw batch_reconstruct C function directly."""

@@ -403,3 +403,24 @@ def test_five_level_file_is_refused_by_depth(raw_dir, write_rows, generated_rows
 
     with pytest.raises(ValueError, match="hold 5 book levels a side"):
         create_app(parse_args([]))
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_random_empty_books_and_gaps_lose_no_price_move(seed):
+    """Whatever bars lack a mid, statistics stay finite and each stretch keeps its move."""
+    rng = np.random.default_rng(seed)
+    n = 400
+    mid = pd.Series(100.0 * np.exp(np.cumsum(rng.normal(0, 0.001, n))))
+    mid[rng.random(n) < 0.2] = np.nan
+    gaps = rng.random(n) < 0.02
+    gaps[0] = False
+
+    returns = _bar_returns(mid, gaps)
+    result = run_backtest(rng.integers(0, 3, n), returns, rng.normal(size=n), gaps=gaps)
+
+    assert np.isfinite(returns).all()
+    assert np.isfinite([result.sharpe_ratio, result.total_pnl, result.max_drawdown]).all()
+    for _, stretch in mid.groupby(np.cumsum(gaps)):
+        known = stretch.dropna()
+        move = np.log(known.iloc[-1] / known.iloc[0]) if len(known) else 0.0
+        assert returns[stretch.index].sum() == pytest.approx(move, abs=1e-12)

@@ -630,3 +630,24 @@ def test_first_two_rows_do_not_depend_on_bar_two():
     changed.loc[2, ["bid_qty_1", "ask_qty_1"]] = 400.0
 
     pd.testing.assert_frame_equal(_model_input(changed).head(2), _model_input(bars).head(2))
+
+
+@pytest.mark.parametrize("n_known", [1, 2, 3, 5, 11, 60, 199])
+def test_no_feature_row_depends_on_later_bars(n_known):
+    """Replace every bar after the first *n_known* and compare all features, over a gap too."""
+    bars = _bars()
+    changed = bars.copy()
+    later = changed.index[n_known:]
+    rng = np.random.default_rng(n_known)
+    prices = [c for c in bars.columns if c == "mid_price" or "_price_" in c]
+    sizes = [c for c in bars.columns if "_qty_" in c]
+    changed.loc[later, prices] += rng.normal(0, 3, (len(later), 1))
+    changed.loc[later, sizes] = rng.uniform(1, 400, (len(later), len(sizes)))
+    gaps = np.arange(N_BARS) == 100
+
+    before, after = (
+        build_feature_matrix(frame, standardize=False, vpin_bucket_volume=200.0, gaps=gaps)
+        for frame in (bars, changed)
+    )
+
+    pd.testing.assert_frame_equal(after.head(n_known), before.head(n_known))
