@@ -213,7 +213,9 @@ def compute_vpin(
     :func:`estimate_vpin_bucket_volume` to keep the feature causal.
 
     Rows before the first valid mid price yield NaN rather than being
-    back-filled from a future price.
+    back-filled from a future price. So do the first rows, which flowrisk
+    uses to start its volatility estimate and then fills with the first
+    VPIN it computes: that value belongs to a later bar.
 
     Returns a Series aligned to df.index.
     """
@@ -275,9 +277,10 @@ def compute_vpin(
         vpin_vals = vpin_vals[: len(df)]
 
     vpin_series = pd.Series(vpin_vals, index=df.index, name="vpin")
-    if n_head_invalid > 0:
-        # These rows had no observed price yet; nothing causal to report.
-        vpin_series.iloc[:n_head_invalid] = np.nan
+    # Rows without an observed price yet, and flowrisk's initialization rows,
+    # have nothing causal to report.
+    n_warmup = max(n_head_invalid, cfg.N_TIME_BAR_FOR_INITIALIZATION)
+    vpin_series.iloc[:n_warmup] = np.nan
     return vpin_series
 
 
