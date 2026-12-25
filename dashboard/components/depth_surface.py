@@ -14,6 +14,17 @@ from scipy.ndimage import gaussian_filter
 from dashboard._constants import PLOTLY_LAYOUT_DEFAULTS
 
 
+def _smooth_present(grid: np.ndarray, sigma: list[float]) -> np.ndarray:
+    """Gaussian smoothing over the finite cells of a grid; the others stay NaN.
+
+    Each cell is the kernel-weighted mean of the finite cells around it.
+    """
+    present = np.isfinite(grid)
+    total = gaussian_filter(np.where(present, grid, 0.0), sigma=sigma)
+    weight = gaussian_filter(present.astype(float), sigma=sigma)
+    return np.divide(total, weight, out=np.full(grid.shape, np.nan), where=present)
+
+
 def _build_depth_grid(
     snapshots: pd.DataFrame,
     n_levels: int = 10,
@@ -22,7 +33,8 @@ def _build_depth_grid(
     """Build a unified volume grid and side indicator for coloring.
 
     Returns (time_indices, price_offsets, volume_grid, side_grid).
-    side_grid is -1 for bids, +1 for asks.
+    side_grid is -1 for bids, +1 for asks. A level missing from the book is NaN
+    in its own cell only.
     """
     step = max(1, len(snapshots) // n_time_samples)
     sub = snapshots.iloc[::step].reset_index(drop=True)
@@ -52,7 +64,7 @@ def _build_depth_grid(
 
     # Light smoothing to remove tick noise
     sigma_t = max(0.6, n_t / 200)
-    volume_grid = gaussian_filter(volume_grid, sigma=[sigma_t, 0.4])
+    volume_grid = _smooth_present(volume_grid, sigma=[sigma_t, 0.4])
 
     time_indices = np.arange(n_t)
     return time_indices, price_offsets, volume_grid, side_grid

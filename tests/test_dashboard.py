@@ -450,11 +450,6 @@ def test_heatmap_drops_only_the_missing_level():
     np.testing.assert_allclose(full[:, 7].sum() - volume[:, 7].sum(), missing)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="the depth surface smooths over a missing level, which turns every neighbouring cell into NaN",
-)
 def test_a_missing_level_leaves_the_rest_of_the_depth_surface_intact():
     snapshots = generate_snapshots(n_timestamps=200)
     snapshots.loc[100, ["ask_price_10", "ask_qty_10"]] = np.nan
@@ -462,3 +457,18 @@ def test_a_missing_level_leaves_the_rest_of_the_depth_surface_intact():
     _, _, volume, _ = _build_depth_grid(snapshots)
 
     assert np.isnan(volume).sum() <= 1
+
+
+def test_the_surface_near_a_missing_level_averages_the_levels_that_exist():
+    snapshots = generate_snapshots(n_timestamps=200)
+    quantities = [c for c in snapshots.columns if c.startswith(("bid_qty_", "ask_qty_"))]
+    snapshots[quantities] = 3.0
+    snapshots.loc[50, "bid_qty_1"] = np.nan
+    snapshots.loc[100, quantities] = np.nan
+
+    _, _, volume, _ = _build_depth_grid(snapshots)
+
+    assert np.isnan(volume[50, 9])
+    assert np.isnan(volume[100]).all()
+    assert np.isnan(volume).sum() == 1 + len(quantities)
+    np.testing.assert_allclose(volume[np.isfinite(volume)], 3.0)
