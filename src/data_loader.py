@@ -13,6 +13,7 @@ Provides two loading paths:
 import logging
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -160,6 +161,80 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
 load_tardis_snapshot = load
 
 
+# {exchange}_{data type}_{date}_{symbol}, as data/download.py names its files.
+# Exchange names hold no underscore; data types and symbols can.
+_FILE_NAME_RE = re.compile(
+    r"(?P<exchange>[^_]+)_(?P<data_type>.+?)_(?P<date>\d{4}-\d{2}-\d{2})_(?P<symbol>.+)"
+    r"\.csv(?:\.gz)?"
+)
+
+
+class FileName(NamedTuple):
+    """What the name of a data file says it holds."""
+
+    exchange: str
+    data_type: str
+    date: str
+    symbol: str
+
+
+def parse_file_name(path: Path) -> FileName | None:
+    """Split a data file's name into its parts, or None if it has another form."""
+    match = _FILE_NAME_RE.fullmatch(path.name)
+    return FileName(**match.groupdict()) if match else None
+
+
+def find_files(
+    directory: Path | str,
+    symbol: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> list[Path]:
+    """List the CSV files of a directory for one symbol and range of dates.
+
+    A symbol has to equal the one in the file name, ignoring case. Files whose
+    name has another form than the downloader's say nothing about symbol or
+    date: they are kept when no symbol is asked for and left out otherwise.
+    """
+    directory = Path(directory)
+    kept = []
+    for path in sorted({*directory.glob("*.csv.gz"), *directory.glob("*.csv")}):
+        name = parse_file_name(path)
+        if name is None:
+            if symbol:
+                logger.warning(
+                    "Skipping %s: its name is not {exchange}_{data type}_{date}_{symbol}.csv.gz",
+                    path.name,
+                )
+            else:
+                kept.append(path)
+            continue
+        if symbol and name.symbol.upper() != symbol.upper():
+            continue
+        if start is not None and name.date < start:
+            continue
+        if end is not None and name.date > end:
+            continue
+        kept.append(path)
+    return kept
+
+
+def _require_one_series(files: list[Path]) -> None:
+    """Raise ValueError unless all named files hold the same series.
+
+    Files of two exchanges, data types or symbols overlap in time, and joining
+    them would interleave different books.
+    """
+    names = [name for name in map(parse_file_name, files) if name is not None]
+    series = sorted({(name.exchange, name.data_type, name.symbol.upper()) for name in names})
+    if len(series) > 1:
+        found = "; ".join(" ".join(parts) for parts in series)
+        raise ValueError(
+            f"The files in {files[0].parent} hold more than one series: {found}. "
+            "Keep the files of one exchange, data type and symbol there and move the others."
+        )
+
+
 def load_directory(
     directory: Path | str,
     symbol: str | None = None,
@@ -170,31 +245,25 @@ def load_directory(
 
     Args:
         directory: Path to directory containing data files.
-        symbol: If set, only load files matching this symbol.
+        symbol: If set, only load files named for exactly this symbol.
         sort: Sort by timestamp after concatenation.
         **kwargs: Passed to the underlying loader.
 
     Returns:
         Concatenated DataFrame from all matching files.
+
+    Raises:
+        ValueError: If the files hold more than one exchange, data type or symbol.
     """
-    directory = Path(directory)
     frames = []
-
-    patterns = ["*.csv.gz", "*.csv"]
-    files = []
-    for pattern in patterns:
-        files.extend(directory.glob(pattern))
-
-    if symbol:
-        files = [f for f in files if symbol.upper() in f.name.upper()]
-
-    files = sorted(set(files))
+    files = find_files(directory, symbol)
 
     if not files:
         logger.warning("No data files found in %s", directory)
         return pd.DataFrame(
             columns=["timestamp_us", "type", "side", "price", "qty", "update_id", "seq"]
         )
+    _require_one_series(files)
 
     for f in files:
         logger.info("Loading %s ...", f.name)
@@ -325,41 +394,6 @@ def load_snapshots(
     return result
 
 
-_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-
-
-def _parse_file_date(path: Path) -> str | None:
-    """Extract the YYYY-MM-DD date string embedded in a filename, or None."""
-    m = _DATE_RE.search(path.stem)
-    return m.group(1) if m else None
-
-
-def _filter_files_by_date(
-    files: list[Path],
-    start: str | None,
-    end: str | None,
-) -> list[Path]:
-    """Keep only files whose embedded date falls within [start, end].
-
-    Files without a parseable date are always included (conservative).
-    """
-    if start is None and end is None:
-        return files
-
-    filtered = []
-    for f in files:
-        file_date = _parse_file_date(f)
-        if file_date is None:
-            filtered.append(f)
-            continue
-        if start is not None and file_date < start:
-            continue
-        if end is not None and file_date > end:
-            continue
-        filtered.append(f)
-    return filtered
-
-
 def load_snapshots_directory(
     directory: Path | str,
     symbol: str | None = None,
@@ -373,7 +407,7 @@ def load_snapshots_directory(
 
     Args:
         directory: Path to directory containing CSV files.
-        symbol: If set, only load files matching this symbol.
+        symbol: If set, only load files named for exactly this symbol.
         n_levels: Number of book levels per side.
         sample_interval_us: Subsampling interval in microseconds.
         start: ISO date string (e.g. '2024-01-01') — skip files before this date.
@@ -382,20 +416,16 @@ def load_snapshots_directory(
 
     Returns:
         Concatenated snapshots DataFrame sorted by timestamp.
+
+    Raises:
+        ValueError: If the files hold more than one exchange, data type or symbol.
     """
-    directory = Path(directory)
-    files = []
-    for pattern in ["*.csv.gz", "*.csv"]:
-        files.extend(directory.glob(pattern))
-
-    if symbol:
-        files = [f for f in files if symbol.upper() in f.name.upper()]
-
-    files = _filter_files_by_date(sorted(set(files)), start, end)
+    files = find_files(directory, symbol, start, end)
 
     if not files:
         logger.warning("No data files found in %s", directory)
         return pd.DataFrame()
+    _require_one_series(files)
 
     frames = []
     for f in files:

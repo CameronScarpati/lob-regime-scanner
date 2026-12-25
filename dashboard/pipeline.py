@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.backtest import run_backtest
-from src.data_loader import bar_spacing_us, gap_before, load_snapshots_directory
+from src.data_loader import bar_spacing_us, find_files, gap_before, load_snapshots_directory
 from src.features import HMM_FEATURE_COLS, build_feature_matrix, estimate_vpin_bucket_volume
 from src.hmm_model import REGIME_LABELS, RegimeDetector
 
@@ -75,14 +75,7 @@ def _find_data_files(
             "Run `python data/download.py` to fetch order book snapshots first."
         )
 
-    patterns = ["*.csv.gz", "*.csv"]
-    files = []
-    for pat in patterns:
-        files.extend(DATA_DIR.glob(pat))
-
-    files = [f for f in files if symbol.upper() in f.name.upper()]
-
-    if not files:
+    if not find_files(DATA_DIR, symbol):
         raise NoDataError(
             f"No data files for {symbol} found in {DATA_DIR}.\n"
             f"Run `python data/download.py --symbol {symbol}` to download data first."

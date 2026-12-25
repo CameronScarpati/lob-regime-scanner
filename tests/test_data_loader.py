@@ -4,16 +4,19 @@ import gzip
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from src.data_loader import (
     GAP_SPACINGS,
     bar_spacing_us,
+    find_files,
     gap_before,
     load,
     load_directory,
     load_snapshots,
     load_snapshots_directory,
+    parse_file_name,
 )
 
 
@@ -299,3 +302,114 @@ class TestBarSpacing:
 
     def test_no_bars_give_no_gaps(self):
         assert gap_before(np.array([], dtype=np.int64), spacing_us=1.0).tolist() == []
+
+
+# ---------------------------------------------------------------------------
+# Which files are read for a symbol
+# ---------------------------------------------------------------------------
+
+
+def _scale_prices(rows: pd.DataFrame, factor: float = 1.0, offset: float = 0.0) -> pd.DataFrame:
+    prices = [c for c in rows.columns if c.endswith("].price")]
+    return rows.assign(**{c: rows[c] * factor + offset for c in prices})
+
+
+@pytest.fixture
+def five_rows(generated_rows) -> pd.DataFrame:
+    return generated_rows.head(5)
+
+
+def test_files_of_an_unrelated_symbol_are_left_out(tmp_path, write_rows, five_rows):
+    write_rows(tmp_path, five_rows)
+    write_rows(tmp_path, _scale_prices(five_rows, 0.03), symbol="ETHUSDT")
+
+    frame = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+
+    assert len(frame) == 5
+    assert frame["mid_price"].min() > 90_000
+
+
+def test_two_days_from_one_exchange_are_joined_in_time_order(tmp_path, write_rows, five_rows):
+    next_day = five_rows.assign(timestamp=five_rows["timestamp"] + 86_400_000_000)
+    write_rows(tmp_path, five_rows)
+    write_rows(tmp_path, next_day, day="2025-02-02")
+
+    frame = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+
+    expected = [*five_rows["timestamp"], *next_day["timestamp"]]
+    assert frame["timestamp"].tolist() == expected
+
+
+def test_symbol_that_contains_the_requested_symbol_is_left_out(tmp_path, write_rows, five_rows):
+    write_rows(tmp_path, five_rows)
+    write_rows(tmp_path, _scale_prices(five_rows, 0.001), symbol="1000BTCUSDT")
+
+    frame = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+
+    assert len(frame) == 5
+
+
+def test_two_exchanges_are_not_mixed_into_one_series(tmp_path, write_rows, five_rows):
+    """Either a ValueError or the rows of a single exchange is accepted."""
+    other = _scale_prices(five_rows, offset=25.0)
+    other["timestamp"] += 2_000_000
+    write_rows(tmp_path, five_rows)
+    write_rows(tmp_path, other, exchange="binance-futures")
+
+    try:
+        frame = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+    except ValueError:
+        return
+
+    single_exchange = [five_rows["timestamp"].tolist(), other["timestamp"].tolist()]
+    assert frame["timestamp"].tolist() in single_exchange
+
+
+@pytest.mark.parametrize(
+    ("changed", "named"),
+    [
+        ({"exchange": "binance-futures"}, "binance-futures"),
+        ({"data_type": "book_snapshot_5"}, "book_snapshot_5"),
+    ],
+)
+def test_error_names_the_series_found(tmp_path, write_rows, five_rows, changed, named):
+    write_rows(tmp_path, five_rows)
+    write_rows(tmp_path, five_rows, **changed)
+
+    for load_all in (load_directory, load_snapshots_directory):
+        with pytest.raises(ValueError, match=f"more than one series.*{named}"):
+            load_all(tmp_path, symbol="BTCUSDT")
+
+
+def test_another_exchange_outside_the_dates_is_not_an_error(tmp_path, write_rows, five_rows):
+    write_rows(tmp_path, five_rows)
+    write_rows(tmp_path, five_rows, exchange="okex-swap", day="2025-03-01")
+
+    assert len(load_snapshots_directory(tmp_path, symbol="BTCUSDT", end="2025-02-01")) == 5
+
+
+@pytest.mark.parametrize(
+    ("file_name", "parts"),
+    [
+        (
+            "binance-futures_incremental_book_L2_2024-01-01_BTCUSDT.csv.gz",
+            ("binance-futures", "incremental_book_L2", "2024-01-01", "BTCUSDT"),
+        ),
+        (
+            "gate-io_book_snapshot_25_2024-01-01_BTC_USDT.csv",
+            ("gate-io", "book_snapshot_25", "2024-01-01", "BTC_USDT"),
+        ),
+        ("BTCUSDT.csv.gz", None),
+        ("bybit_book_snapshot_25_2024-01-01_BTCUSDT.csv.gz.part", None),
+    ],
+)
+def test_file_names_are_split_into_their_parts(tmp_path, file_name, parts):
+    assert parse_file_name(tmp_path / file_name) == parts
+
+
+def test_a_file_with_another_name_is_read_only_when_no_symbol_is_asked_for(tmp_path):
+    path = tmp_path / "BTCUSDT.csv.gz"
+    path.touch()
+
+    assert find_files(tmp_path) == [path]
+    assert find_files(tmp_path, "BTCUSDT") == []
