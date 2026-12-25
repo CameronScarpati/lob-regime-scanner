@@ -50,11 +50,13 @@ The model separates the data into **three hidden states**, which I label Quiet, 
 
 ## What the Model Produces
 
-After fitting, the three states sort cleanly by variance, and on the synthetic and sample data used here they line up with an intuitive reading of the order book:
+After fitting, the three states are sorted by variance and named. The names are an intuitive reading of an order book, and the synthetic data supports only part of it:
 
-- **Quiet** is the lowest-variance state: tighter spreads, balanced order flow, near-zero return autocorrelation.
-- **Trending** sits in the middle: directional order flow imbalance and positive short-horizon return autocorrelation, a momentum signature.
-- **Toxic** is the highest-variance state: wider spreads, elevated VPIN, and negative return autocorrelation, a mean-reversion signature.
+- **Quiet** is the lowest-variance state, with the lowest volatility and near-zero return autocorrelation.
+- **Trending** sits in the middle on volatility. It shows no momentum signature: its return autocorrelation is also close to zero.
+- **Toxic** is the highest-variance state, with the highest volatility, VPIN and Kyle's &lambda;. It shows no mean-reversion signature: its return autocorrelation is positive.
+
+[Results](docs/results.md) gives the figures by regime, in-sample and held-out.
 
 The learned transition matrix is strongly diagonal, so each state tends to persist rather than flip every step. A simple regime-conditional rule (while flat, enter on any Trending bar in the order-flow direction, unless the bar before was Toxic or a cooldown is running; flatten on Toxic) is included to visualize how the regimes behave over time.
 

@@ -113,7 +113,7 @@ where:
 - **Σ**_k is the covariance matrix for state *k* (diagonal in the default pipeline; see Section 2.2)
 - **π** = P(*z*₁) is the initial state distribution
 
-The three states are interpreted (post-hoc, after fitting) as:
+The states are ordered by covariance trace after fitting and named after the behavior each was expected to show. The names do not guarantee it: [Results](results.md), Section 2, shows which of these signatures appear in the synthetic data and which do not.
 - **State 0 (Quiet):** Low volatility, balanced OFI, tight spreads, low VPIN
 - **State 1 (Trending):** Directional OFI, elevated volatility, positive return autocorrelation
 - **State 2 (Toxic/Stressed):** Extreme OFI, wide spreads, high VPIN, mean-reverting returns
