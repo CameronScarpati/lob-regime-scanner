@@ -86,7 +86,14 @@ def _download_tardis_day(
     try:
         resp = requests.get(url, headers=headers, timeout=timeout, stream=True)
         if resp.status_code == 200:
-            out_path.write_bytes(resp.content)
+            # Written under a temporary name: a write that fails part-way must not
+            # leave a file that later runs take for a finished download.
+            part_path = out_path.with_name(out_path.name + ".part")
+            try:
+                part_path.write_bytes(resp.content)
+                part_path.replace(out_path)
+            finally:
+                part_path.unlink(missing_ok=True)
             size_mb = len(resp.content) / (1024 * 1024)
             logger.info("Saved: %s (%.1f MB)", out_path.name, size_mb)
             return out_path

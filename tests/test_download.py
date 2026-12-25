@@ -1,16 +1,21 @@
 """Tests for data download module (Tardis.dev)."""
 
+import contextlib
+import errno
 from datetime import date
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from data import download as download_mod
 from data.download import (
     _build_tardis_url,
     _download_tardis_day,
     download,
     download_tardis,
 )
+from src.data_loader import load_snapshots
 
 # ---------------------------------------------------------------------------
 # Tardis URL building
@@ -207,3 +212,60 @@ class TestDownload:
 
     def test_download_tardis_alias(self):
         assert download_tardis is download
+
+
+# ---------------------------------------------------------------------------
+# Downloads whose write to disk stops part-way
+# ---------------------------------------------------------------------------
+
+DAY = "2024-01-01"
+
+
+@pytest.fixture
+def payload(tmp_path, write_rows, generated_rows) -> bytes:
+    """The bytes of a valid compressed snapshot file."""
+    source = tmp_path / "source"
+    source.mkdir()
+    return write_rows(source, generated_rows.head(50), day=DAY).read_bytes()
+
+
+@pytest.fixture
+def requests_get(monkeypatch, payload) -> MagicMock:
+    """Serve the payload in place of the network."""
+
+    def respond(*args, **kwargs):
+        response = MagicMock(status_code=200, content=payload)
+        response.iter_content.side_effect = lambda *a, **k: iter([payload])
+        return response
+
+    get = MagicMock(side_effect=respond)
+    monkeypatch.setattr(download_mod.requests, "get", get)
+    return get
+
+
+def test_complete_download_is_reused_without_a_second_request(tmp_path, requests_get, payload):
+    first = download_mod.download("BTCUSDT", DAY, DAY, tmp_path / "raw")
+    second = download_mod.download("BTCUSDT", DAY, DAY, tmp_path / "raw")
+
+    assert first == second
+    assert requests_get.call_count == 1
+    assert second[0].read_bytes() == payload
+    assert len(load_snapshots(second[0])) == 50
+
+
+def test_interrupted_download_is_fetched_again(tmp_path, requests_get, payload, monkeypatch):
+    write_bytes = Path.write_bytes
+
+    def disk_full(self, data):
+        write_bytes(self, data[: len(data) // 2])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch, contextlib.suppress(OSError):
+        patch.setattr(Path, "write_bytes", disk_full)
+        download_mod.download("BTCUSDT", DAY, DAY, tmp_path / "raw")
+
+    assert list((tmp_path / "raw").iterdir()) == []
+
+    paths = download_mod.download("BTCUSDT", DAY, DAY, tmp_path / "raw")
+
+    assert [path.read_bytes() for path in paths] == [payload]
