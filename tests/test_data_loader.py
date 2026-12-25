@@ -1,6 +1,7 @@
 """Tests for Tardis book_snapshot data loader."""
 
 import gzip
+import re
 from pathlib import Path
 
 import numpy as np
@@ -135,8 +136,12 @@ class TestLoad:
             f.write("1700000000000000,1700000000000500,50001.00,1.5,50000.00,0.0\n")
 
         df = load(path)
-        # bid has qty=0, should be excluded
-        assert len(df) == 1
+        # The bid level has qty=0 and is excluded, which leaves that side empty:
+        # one row without a price marks it.
+        assert df.loc[df["qty"] > 0, "price"].tolist() == [50001.0]
+        marker = df[df["qty"] == 0]
+        assert marker["side"].tolist() == ["bid"]
+        assert marker["price"].isna().all()
         assert df.iloc[0]["side"] == "ask"
 
 
@@ -456,38 +461,63 @@ def test_rows_of_different_files_never_share_an_id(tmp_path, write_rows, five_ro
     assert (events.groupby("update_id").size() == 50).all()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a start with a time of day is compared with the file date as text, so that day is left out",
-)
 def test_a_start_time_keeps_the_file_of_that_day(tmp_path, write_rows, five_rows):
     path = write_rows(tmp_path, five_rows, day="2025-02-01")
 
     assert find_files(tmp_path, "BTCUSDT", start="2025-02-01 12:00") == [path]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason="an incremental_book_L2 file, which the downloader offers, has no level columns, and the snapshot loader fails on a column name",
-)
-def test_an_incremental_file_is_refused_with_a_clear_error(tmp_path):
+@pytest.mark.parametrize("loader", [load, load_snapshots])
+def test_an_incremental_file_is_refused_with_a_clear_error(tmp_path, loader):
     path = tmp_path / "bybit_incremental_book_L2_2024-01-01_BTCUSDT.csv"
     path.write_text(
         "exchange,symbol,timestamp,local_timestamp,is_snapshot,side,price,amount\n"
         "bybit,BTCUSDT,1704067200000000,1704067200000001,true,bid,42000,1\n"
     )
 
-    with pytest.raises(ValueError, match=r"incremental|snapshot"):
-        load_snapshots(path)
+    with pytest.raises(ValueError, match=rf"{re.escape(path.name)}.*book_snapshot_25"):
+        loader(path)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="load() writes no event for an empty book side, so the previous levels of that side stay in the book",
+@pytest.mark.parametrize("start", ["2025-02-02", "2025-02-02 12:00", "2025-02-02T23:00-05:00"])
+def test_a_start_leaves_out_the_days_before_it(tmp_path, write_rows, five_rows, start):
+    days = ["2025-02-01", "2025-02-02", "2025-02-03"]
+    paths = [write_rows(tmp_path, five_rows, day=day) for day in days]
+    first = 2 if start.endswith("-05:00") else 1  # 11 PM in New York is the next day in UTC
+
+    assert find_files(tmp_path, "BTCUSDT", start=start) == paths[first:]
+
+
+def test_an_end_time_keeps_the_file_of_that_day(tmp_path, write_rows, five_rows):
+    days = ["2025-02-01", "2025-02-02", "2025-02-03"]
+    paths = [write_rows(tmp_path, five_rows, day=day) for day in days]
+
+    assert find_files(tmp_path, "BTCUSDT", end="2025-02-02 00:30") == paths[:2]
+
+
+@pytest.mark.parametrize("use_cpp", [False, None])
+@pytest.mark.parametrize(
+    ("row", "empty"),
+    [
+        ("102,1,103,1,,,,", ["bid"]),
+        (",,,,101,1,100,1", ["ask"]),
+        ("102,0,103,0,101,1,100,1", ["ask"]),
+        (",,,,,,,", ["bid", "ask"]),
+    ],
 )
+def test_an_empty_side_lasts_until_the_next_full_snapshot(tmp_path, row, empty, use_cpp):
+    full = "102,1,103,1,101,1,100,1"
+    path = tmp_path / "book.csv"
+    rows = [f"{FIRST_US + i},{i},{levels}" for i, levels in enumerate([full, row, full])]
+    path.write_text("\n".join([HEADER, *rows]) + "\n")
+
+    before, during, after = reconstruct(load(path), 2, use_cpp=use_cpp)
+
+    assert [side for side in ("bid", "ask") if np.isnan(during[f"{side}_price_1"])] == empty
+    assert np.isnan(during["mid_price"])
+    assert before["mid_price"] == after["mid_price"] == 101.5
+
+
 def test_a_snapshot_with_an_empty_side_empties_that_side(tmp_path):
     path = tmp_path / "book.csv"
     path.write_text(

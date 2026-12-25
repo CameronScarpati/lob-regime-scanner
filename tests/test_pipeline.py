@@ -424,3 +424,16 @@ def test_random_empty_books_and_gaps_lose_no_price_move(seed):
         known = stretch.dropna()
         move = np.log(known.iloc[-1] / known.iloc[0]) if len(known) else 0.0
         assert returns[stretch.index].sum() == pytest.approx(move, abs=1e-12)
+
+
+def test_a_start_and_end_time_cut_the_bars_inside_the_day(raw_dir, write_rows, generated_rows):
+    write_rows(raw_dir, generated_rows)
+    times = pd.to_datetime(generated_rows["timestamp"], unit="us")
+    start, end = times[100], times[399]
+
+    result = run_pipeline("BTCUSDT", start=str(start), end=str(end))
+
+    bars = pd.to_datetime(result["snapshots"]["timestamp"])
+    assert bars.min() >= start
+    assert bars.max() <= end
+    assert len(bars) == 300

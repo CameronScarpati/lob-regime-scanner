@@ -53,6 +53,29 @@ def gap_before(timestamps: np.ndarray, spacing_us: float) -> np.ndarray:
     return mask
 
 
+def _detect_levels(columns: list[str]) -> tuple[list[str], list[str]]:
+    """Detect ask and bid price columns from CSV headers."""
+    ask_cols = sorted(
+        [c for c in columns if c.startswith("asks[") and c.endswith("].price")],
+        key=lambda c: int(c.split("[")[1].split("]")[0]),
+    )
+    bid_cols = sorted(
+        [c for c in columns if c.startswith("bids[") and c.endswith("].price")],
+        key=lambda c: int(c.split("[")[1].split("]")[0]),
+    )
+    return ask_cols, bid_cols
+
+
+def _require_levels(path: Path, ask_cols: list[str], bid_cols: list[str]) -> None:
+    """Raise ValueError if a file has no price levels in its columns."""
+    if not ask_cols or not bid_cols:
+        raise ValueError(
+            f"{path.name} has no asks[0].price and bids[0].price columns. The loader reads "
+            "Tardis book_snapshot files such as book_snapshot_25; incremental_book_L2 files "
+            "hold single updates and cannot be loaded."
+        )
+
+
 def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
     """Load a Tardis book_snapshot CSV and convert to the event format.
 
@@ -81,6 +104,13 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
 
         Rows are sorted by timestamp, then by row number, so two snapshots
         with one timestamp stay apart and in file order.
+
+        A side without any level in a snapshot gets one row with a NaN price
+        and zero qty, so that reconstructing the book empties that side.
+
+    Raises:
+        ValueError: If the file has no price levels in its columns, as an
+            incremental_book_L2 file.
     """
     path = Path(path)
 
@@ -91,15 +121,8 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
     df = pd.read_csv(path, **read_kwargs)
 
     # Detect the number of levels per side
-    ask_price_cols = sorted(
-        [c for c in df.columns if c.startswith("asks[") and c.endswith("].price")],
-        key=lambda c: int(c.split("[")[1].split("]")[0]),
-    )
-    bid_price_cols = sorted(
-        [c for c in df.columns if c.startswith("bids[") and c.endswith("].price")],
-        key=lambda c: int(c.split("[")[1].split("]")[0]),
-    )
-
+    ask_price_cols, bid_price_cols = _detect_levels(df.columns.tolist())
+    _require_levels(path, ask_price_cols, bid_price_cols)
     n_ask_levels = len(ask_price_cols)
     n_bid_levels = len(bid_price_cols)
 
@@ -115,8 +138,22 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
     row_ids = np.arange(n_rows, dtype=np.int64)
     frames = []
 
+    def events(side: str, rows: np.ndarray, price, qty) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "timestamp_us": timestamps[rows],
+                "type": "snapshot",
+                "side": side,
+                "price": price,
+                "qty": qty,
+                "update_id": row_ids[rows],
+                "seq": row_ids[rows],
+            }
+        )
+
     # Vectorized extraction — process all rows at once per level
     for side, price_cols in [("ask", ask_price_cols), ("bid", bid_price_cols)]:
+        empty = np.ones(n_rows, dtype=bool)
         for _i, pcol in enumerate(price_cols):
             acol = pcol.replace(".price", ".amount")
             prices = df[pcol].values.astype(np.float64)
@@ -124,22 +161,11 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
 
             # Filter out NaN and zero-quantity levels
             mask = np.isfinite(prices) & np.isfinite(qtys) & (qtys > 0)
-            n_valid = mask.sum()
-            if n_valid == 0:
-                continue
-
-            level_df = pd.DataFrame(
-                {
-                    "timestamp_us": timestamps[mask],
-                    "type": "snapshot",
-                    "side": side,
-                    "price": prices[mask],
-                    "qty": qtys[mask],
-                    "update_id": row_ids[mask],
-                    "seq": row_ids[mask],
-                }
-            )
-            frames.append(level_df)
+            empty &= ~mask
+            if mask.any():
+                frames.append(events(side, mask, prices[mask], qtys[mask]))
+        if empty.any():
+            frames.append(events(side, empty, np.nan, 0.0))
 
     if not frames:
         return pd.DataFrame(
@@ -188,6 +214,14 @@ def parse_file_name(path: Path) -> FileName | None:
     return FileName(**match.groupdict()) if match else None
 
 
+def _utc_date(when: str) -> str:
+    """ISO date of a date or time; one without a time zone is read as UTC."""
+    moment = pd.Timestamp(when)
+    if moment.tzinfo is not None:
+        moment = moment.tz_convert("UTC")
+    return moment.strftime("%Y-%m-%d")
+
+
 def find_files(
     directory: Path | str,
     symbol: str | None = None,
@@ -199,8 +233,13 @@ def find_files(
     A symbol has to equal the one in the file name, ignoring case. Files whose
     name has another form than the downloader's say nothing about symbol or
     date: they are kept when no symbol is asked for and left out otherwise.
+
+    Files hold whole days, so only the dates of ``start`` and ``end`` count: a
+    time of day in either keeps the file of that day.
     """
     directory = Path(directory)
+    first = _utc_date(start) if start is not None else None
+    last = _utc_date(end) if end is not None else None
     kept = []
     for path in sorted({*directory.glob("*.csv.gz"), *directory.glob("*.csv")}):
         name = parse_file_name(path)
@@ -215,9 +254,9 @@ def find_files(
             continue
         if symbol and name.symbol.upper() != symbol.upper():
             continue
-        if start is not None and name.date < start:
+        if first is not None and name.date < first:
             continue
-        if end is not None and name.date > end:
+        if last is not None and name.date > last:
             continue
         kept.append(path)
     return kept
@@ -292,19 +331,6 @@ def load_directory(
 # ---------------------------------------------------------------------------
 
 
-def _detect_levels(columns: list[str]) -> tuple[list[str], list[str]]:
-    """Detect ask and bid price columns from CSV headers."""
-    ask_cols = sorted(
-        [c for c in columns if c.startswith("asks[") and c.endswith("].price")],
-        key=lambda c: int(c.split("[")[1].split("]")[0]),
-    )
-    bid_cols = sorted(
-        [c for c in columns if c.startswith("bids[") and c.endswith("].price")],
-        key=lambda c: int(c.split("[")[1].split("]")[0]),
-    )
-    return ask_cols, bid_cols
-
-
 def load_snapshots(
     path: Path | str,
     n_levels: int = 10,
@@ -331,6 +357,10 @@ def load_snapshots(
             spread: float64
             bid_price_1..N, bid_qty_1..N: float64
             ask_price_1..N, ask_qty_1..N: float64
+
+    Raises:
+        ValueError: If the file has no price levels in its columns, as an
+            incremental_book_L2 file.
     """
     path = Path(path)
 
@@ -340,6 +370,8 @@ def load_snapshots(
 
     logger.info("Reading %s ...", path.name)
     df = pd.read_csv(path, **read_kwargs)
+    ask_price_cols, bid_price_cols = _detect_levels(df.columns.tolist())
+    _require_levels(path, ask_price_cols, bid_price_cols)
 
     if df.empty:
         return pd.DataFrame()
@@ -367,8 +399,6 @@ def load_snapshots(
             sample_interval_us,
         )
 
-    # Detect available levels
-    ask_price_cols, bid_price_cols = _detect_levels(df.columns.tolist())
     n_avail_ask = len(ask_price_cols)
     n_avail_bid = len(bid_price_cols)
     n_out = min(n_levels, n_avail_ask, n_avail_bid)
@@ -420,15 +450,18 @@ def load_snapshots_directory(
         symbol: If set, only load files named for exactly this symbol.
         n_levels: Number of book levels per side.
         sample_interval_us: Subsampling interval in microseconds.
-        start: ISO date string (e.g. '2024-01-01') — skip files before this date.
-        end: ISO date string — skip files after this date.
+        start: ISO date or time (e.g. '2024-01-01') — skip files before its date.
+        end: ISO date or time — skip files after its date.
+            Kept files are loaded whole: rows before a start, or after an end,
+            with a time of day are kept, and the caller drops them.
         **kwargs: Passed to load_snapshots().
 
     Returns:
         Concatenated snapshots DataFrame sorted by timestamp.
 
     Raises:
-        ValueError: If the files hold more than one exchange, data type or symbol.
+        ValueError: If the files hold more than one exchange, data type or symbol,
+            or a file has no price levels in its columns.
     """
     files = find_files(directory, symbol, start, end)
 
