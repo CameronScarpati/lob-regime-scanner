@@ -93,6 +93,7 @@ def run_backtest(
     stop_loss: float = 0.002,
     fee_bps: float = 5.5,
     slippage_bps: float = 0.5,
+    gaps: np.ndarray | None = None,
 ) -> BacktestResult:
     """Run a simple regime-conditional strategy.
 
@@ -132,6 +133,11 @@ def run_backtest(
         Exchange taker fee per unit of turnover, in basis points.
     slippage_bps : float
         Assumed slippage per unit of turnover, in basis points.
+    gaps : ndarray of bool, shape (n_samples,), optional
+        True on each bar that follows missing data. A position is closed on
+        the last bar before a gap, as it is on the last bar of the series.
+        The bar after a gap is treated as the first bar of the series is:
+        the OFI smoothing restarts there and no position is opened on it.
 
     Returns
     -------
@@ -141,6 +147,9 @@ def run_backtest(
     n = len(states)
     if n < 2:
         return BacktestResult()
+
+    if gaps is None:
+        gaps = np.zeros(n, dtype=bool)
 
     cost_rate = (fee_bps + slippage_bps) / 10_000.0
 
@@ -157,7 +166,7 @@ def run_backtest(
     ofi_ema = np.zeros(n)
     ofi_ema[0] = ofi[0]
     for i in range(1, n):
-        ofi_ema[i] = alpha * ofi[i] + (1 - alpha) * ofi_ema[i - 1]
+        ofi_ema[i] = ofi[i] if gaps[i] else alpha * ofi[i] + (1 - alpha) * ofi_ema[i - 1]
 
     def close_trade(t: int) -> None:
         nonlocal position, in_trade, bars_since_exit, current_trade_pnl
@@ -195,6 +204,7 @@ def run_backtest(
         # Entry: transition into Trending, with cooldown respected
         if (
             position == 0.0
+            and not gaps[t]
             and curr_state == trending_state
             and prev_state != toxic_state
             and bars_since_exit >= cooldown_bars
@@ -205,6 +215,10 @@ def run_backtest(
             costs[t] += entry_cost
             pnl[t] -= entry_cost
             current_trade_pnl = -entry_cost
+
+        # 3) Nothing is held over missing data.
+        if position != 0.0 and t + 1 < n and gaps[t + 1]:
+            close_trade(t)
 
     # Close any open trade at the end (charged an exit cost, conservatively)
     if in_trade and position != 0.0:

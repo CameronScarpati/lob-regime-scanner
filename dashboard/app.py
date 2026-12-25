@@ -90,13 +90,6 @@ def _source_label(exchanges: list[str], symbol: str) -> str:
     return f"{' + '.join(names)} ({symbol})"
 
 
-def _bar_seconds(timestamps) -> float:
-    """Median spacing between consecutive bars, in seconds."""
-    if len(timestamps) < 2:
-        return 0.0
-    return float(timestamps.diff().dt.total_seconds().median())
-
-
 def _compute_regime_durations(states: np.ndarray) -> dict[int, float]:
     """Compute mean regime duration in time steps."""
     durations: dict[int, list[int]] = {0: [], 1: [], 2: []}
@@ -181,7 +174,7 @@ def load_data(args: argparse.Namespace) -> dict:
     """Load data from the real pipeline or fall back to mock data.
 
     Returns the standard dict with keys: snapshots, features, hmm, cumulative_pnl,
-    backtest_stats.
+    backtest_stats, bar_interval_us.
     """
     if args.demo:
         logger.info("Running in demo mode with synthetic data")
@@ -268,7 +261,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     ]
 
     # Regime duration statistics, converted from bars to seconds
-    bar_seconds = _bar_seconds(timestamps)
+    bar_seconds = data["bar_interval_us"] / 1e6
     regime_durs = {
         state: bars * bar_seconds
         for state, bars in _compute_regime_durations(hmm["states"]).items()

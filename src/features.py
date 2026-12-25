@@ -452,6 +452,7 @@ def build_feature_matrix(
     include_vpin: bool = True,
     standardize: bool = True,
     vpin_bucket_volume: float | None = None,
+    gaps: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Assemble all features into a (T, F) matrix.
 
@@ -469,11 +470,29 @@ def build_feature_matrix(
         from *df*'s own total volume, a full-sample statistic; walk-forward
         callers should pass an estimate from the training segment (see
         :func:`estimate_vpin_bucket_volume`) so VPIN stays causal.
+    gaps : boolean mask of the rows that follow missing data (see
+        :func:`src.data_loader.gap_before`).  Every feature restarts at such
+        a row, as it does at the first one, so no window spans the gap.
 
     Returns
     -------
     DataFrame of shape (T, F) with all computed features.
     """
+    if gaps is not None and np.any(gaps):
+        if vpin_bucket_volume is None:
+            vpin_bucket_volume = estimate_vpin_bucket_volume(df)
+        stretches = [
+            build_feature_matrix(
+                stretch,
+                zscore_window=zscore_window,
+                include_vpin=include_vpin,
+                standardize=standardize,
+                vpin_bucket_volume=vpin_bucket_volume,
+            )
+            for _, stretch in df.groupby(np.cumsum(gaps))
+        ]
+        return pd.concat(stretches).fillna(0.0)
+
     parts: list[pd.DataFrame | pd.Series] = []
 
     # OFI (multi-depth, already z-scored internally)

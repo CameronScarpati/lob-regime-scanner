@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.backtest import run_backtest
-from src.data_loader import load_snapshots_directory
+from src.data_loader import bar_spacing_us, gap_before, load_snapshots_directory
 from src.features import HMM_FEATURE_COLS, build_feature_matrix, estimate_vpin_bucket_volume
 from src.hmm_model import REGIME_LABELS, RegimeDetector
 
@@ -50,16 +50,10 @@ def _resolve_split(n_rows: int, train_frac: float | None, n_states: int) -> int 
     return split_idx
 
 
-def _bar_interval_us(timestamps: np.ndarray, default_us: int) -> float:
-    """Median spacing of the loaded bars, in microseconds.
-
-    ``sample_interval_us`` only sets a minimum spacing: files with coarser
-    snapshots keep their own spacing, so the bars have to be measured.
-    """
-    if len(timestamps) < 2:
-        return float(default_us)
-    spacing = float(np.median(np.diff(timestamps)))
-    return spacing if spacing > 0 else float(default_us)
+def _bar_returns(mid: pd.Series, gaps: np.ndarray) -> np.ndarray:
+    """Log return over each bar, zero on the first bar and on each bar after a gap."""
+    log_mid = np.log(mid)
+    return log_mid.groupby(np.cumsum(gaps)).diff().fillna(0.0).to_numpy()
 
 
 class NoDataError(Exception):
@@ -145,6 +139,7 @@ def run_pipeline(
             "cumulative_pnl": np.ndarray,
             "backtest_stats": dict,
             "exchanges": list[str],      # sources named in the loaded files
+            "bar_interval_us": float,    # median spacing of the bars
         }
 
     Raises
@@ -190,6 +185,17 @@ def run_pipeline(
 
     logger.info("Loaded %d snapshots", len(snap_df))
 
+    # The median bar spacing annualizes the Sharpe ratio, converts durations
+    # to seconds and marks the gaps left by dates that have no file.
+    timestamps = snap_df["timestamp"].to_numpy()
+    bar_interval_us = bar_spacing_us(timestamps, sample_interval_us)
+    gaps = gap_before(timestamps, bar_interval_us)
+    if gaps.any():
+        logger.warning(
+            "%d gap(s) in the loaded bars; features restart and positions close at each one",
+            gaps.sum(),
+        )
+
     # ── Step 2: Compute features ─────────────────────────────────────────
     # Resolve the walk-forward split first: VPIN's volume-bucket size is a
     # full-sample statistic of whatever frame it sees, so it must be
@@ -207,6 +213,7 @@ def run_pipeline(
         snap_df,
         standardize=False,
         vpin_bucket_volume=vpin_bucket_volume,
+        gaps=gaps,
     )
 
     # Select a curated subset for HMM to avoid curse of dimensionality
@@ -251,11 +258,9 @@ def run_pipeline(
 
     # ── Step 4: Run backtest ─────────────────────────────────────────────
     logger.info("Running backtest ...")
-    mid = snap_df["mid_price"].values
-    returns = np.diff(np.log(mid), prepend=np.log(mid[0]))
+    returns = _bar_returns(snap_df["mid_price"], gaps)
 
     # Annualize from the actual bar interval (24/7 crypto market)
-    bar_interval_us = _bar_interval_us(snap_df["timestamp"].values, sample_interval_us)
     bars_per_year = 365.0 * 24 * 3600 * 1e6 / bar_interval_us
 
     # Directional signal: canonical CKS OFI at depth 1, falling back to the
@@ -293,8 +298,10 @@ def run_pipeline(
         }
 
     if split_idx is not None:
-        bt_is = run_backtest(states[:split_idx], returns[:split_idx], ofi[:split_idx], **bt_kwargs)
-        bt_oos = run_backtest(states[split_idx:], returns[split_idx:], ofi[split_idx:], **bt_kwargs)
+        bt_is, bt_oos = (
+            run_backtest(states[part], returns[part], ofi[part], gaps=gaps[part], **bt_kwargs)
+            for part in (slice(None, split_idx), slice(split_idx, None))
+        )
         bt_pnl = np.concatenate(
             [
                 bt_is.cumulative_pnl,
@@ -316,7 +323,7 @@ def run_pipeline(
             bt_oos.total_costs,
         )
     else:
-        bt = run_backtest(states, returns, ofi, **bt_kwargs)
+        bt = run_backtest(states, returns, ofi, gaps=gaps, **bt_kwargs)
         bt_pnl = bt.cumulative_pnl
         backtest_stats = _stats(bt)
         backtest_stats["in_sample"] = _stats(bt)
@@ -376,4 +383,5 @@ def run_pipeline(
         "cumulative_pnl": bt_pnl,
         "backtest_stats": backtest_stats,
         "exchanges": exchanges,
+        "bar_interval_us": bar_interval_us,
     }

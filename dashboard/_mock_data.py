@@ -260,7 +260,8 @@ def generate_all(
 ) -> dict:
     """Generate all mock data in one call.
 
-    Returns dict with keys: snapshots, features, hmm, cumulative_pnl, backtest_stats.
+    Returns dict with keys: snapshots, features, hmm, cumulative_pnl, backtest_stats,
+    bar_interval_us.
     """
     hmm = generate_hmm_output(n_timestamps)
     snapshots = generate_snapshots(n_timestamps, start, freq)
@@ -273,4 +274,5 @@ def generate_all(
         "hmm": hmm,
         "cumulative_pnl": cum_pnl,
         "backtest_stats": generate_backtest_stats(cum_pnl),
+        "bar_interval_us": pd.Timedelta(freq) / pd.Timedelta(microseconds=1),
     }

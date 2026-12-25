@@ -6,7 +6,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.data_loader import load, load_directory, load_snapshots, load_snapshots_directory
+from src.data_loader import (
+    GAP_SPACINGS,
+    bar_spacing_us,
+    gap_before,
+    load,
+    load_directory,
+    load_snapshots,
+    load_snapshots_directory,
+)
 
 
 def _make_tardis_csv_gz(
@@ -271,3 +279,23 @@ class TestLoadSnapshotsDirectory:
     def test_empty_directory(self, tmp_path):
         df = load_snapshots_directory(tmp_path)
         assert df.empty
+
+
+class TestBarSpacing:
+    def test_spacing_is_the_median(self):
+        assert bar_spacing_us(np.array([0, 5, 10, 900]), default_us=1) == 5.0
+
+    @pytest.mark.parametrize("timestamps", [[], [7], [7, 7, 7]])
+    def test_default_is_used_when_no_spacing_can_be_measured(self, timestamps):
+        assert bar_spacing_us(np.array(timestamps), default_us=3) == 3.0
+
+    def test_only_a_gap_far_above_the_spacing_is_marked(self):
+        steps = np.array([5, 5, 5 * GAP_SPACINGS, 5, 5 * GAP_SPACINGS + 1, 5])
+        timestamps = np.concatenate([[0], np.cumsum(steps)])
+
+        marked = gap_before(timestamps, spacing_us=5.0)
+
+        assert np.flatnonzero(marked).tolist() == [5]
+
+    def test_no_bars_give_no_gaps(self):
+        assert gap_before(np.array([], dtype=np.int64), spacing_us=1.0).tolist() == []

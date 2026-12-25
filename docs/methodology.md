@@ -204,6 +204,7 @@ The backtest exists to visualize that detected regimes move with returns in a st
 3. **Causal decoding.** The states the backtest trades on come from the filtered (forward-only) decode, not the smoothed Viterbi path (Section 2.3), so a regime label never reflects an observation that had not happened yet.
 4. **Next-bar execution.** The position decided from information at bar *t* is held over bar *t + 1*; a signal never earns the bar it fires on.
 5. **Transaction costs.** Each unit of turnover is charged taker fees plus slippage (defaults: 5.5 + 0.5 bps per side). All headline metrics are net of costs; gross variants are reported alongside.
+6. **Gaps.** Where two bars are more than 100 median spacings apart (a date without a file, or a long outage), the bar after the gap gets no return, every rolling feature restarts on it, and an open position is closed on the last bar before it. That close uses the fact that data is missing next, which a live system would not know in advance.
 
 What this still is not: a robust out-of-sample validation. The sample is a single instrument over a short window, fills are modeled naively (a full fill at the decision bar's mid with returns accruing from the next bar, no queue position, no partial fills, no market impact), and one 70/30 split is not a rolling re-estimation. Passing `train_frac=None` reproduces the legacy fully in-sample behavior for comparison. Inputs too small to support a split (fewer than roughly 30 rows) fall back to the in-sample path with a warning rather than failing inside the HMM fit.
 

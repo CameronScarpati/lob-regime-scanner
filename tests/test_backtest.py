@@ -242,3 +242,52 @@ class TestPositionSemantics:
         result = _run([QUIET] * 50, np.full(50, 0.01), np.ones(50), fee_bps=100.0)
         assert result.total_costs == 0.0
         assert result.total_pnl == 0.0
+
+
+class TestGaps:
+    """Bars marked in ``gaps`` follow missing data."""
+
+    @staticmethod
+    def _gap_at(bar: int, n: int) -> np.ndarray:
+        return np.arange(n) == bar
+
+    def test_position_is_closed_on_the_bar_before_the_gap(self):
+        states = [QUIET] + [TRENDING] * 7
+        returns = [0.0, 0.0, 0.01, 0.01, 0.5, 0.01, 0.01, 0.01]
+        result = _run(states, returns, np.ones(8), fee_bps=1.0, gaps=self._gap_at(4, 8))
+
+        # Entered at 1, closed at 3; nothing on the gap bar; re-entered at 5.
+        assert result.pnl[3] == pytest.approx(0.01 - 1e-4)
+        assert result.pnl[4] == 0.0
+        assert result.pnl[5] == pytest.approx(-1e-4)
+        assert result.n_trades == 2
+
+    def test_cooldown_still_counts_bars_after_the_gap(self):
+        states = [QUIET] + [TRENDING] * 9
+        result = _run(
+            states,
+            np.zeros(10),
+            np.ones(10),
+            fee_bps=1.0,
+            cooldown_bars=3,
+            gaps=self._gap_at(4, 10),
+        )
+        # Closed at 3, so bars 4 to 6 are the cooldown and 6 is the first entry.
+        assert np.flatnonzero(result.pnl).tolist() == [1, 3, 6, 9]
+
+    def test_order_flow_before_the_gap_does_not_set_the_direction_after_it(self):
+        states = [QUIET] * 5 + [TRENDING] * 4
+        returns = [0.0] * 6 + [0.01] * 3
+        ofi = [-100.0] * 4 + [1.0] * 5
+        result = _run(
+            states, returns, ofi, ofi_smooth_window=50, stop_loss=1.0, gaps=self._gap_at(4, 9)
+        )
+        assert result.total_pnl == pytest.approx(0.03)
+
+    def test_no_gap_gives_the_result_of_an_unmarked_series(self):
+        rng = np.random.default_rng(3)
+        states, returns = rng.integers(0, 3, 300), rng.normal(0, 0.001, 300)
+        ofi = rng.normal(size=300)
+        plain = _run(states, returns, ofi)
+        marked = _run(states, returns, ofi, gaps=np.zeros(300, dtype=bool))
+        np.testing.assert_array_equal(plain.pnl, marked.pnl)

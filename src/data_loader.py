@@ -24,6 +24,33 @@ logger = logging.getLogger(__name__)
 # while keeping data tractable (~86k/day).
 DEFAULT_SAMPLE_INTERVAL_US = 1_000_000
 
+# Two bars further apart than this many median spacings are not consecutive:
+# data is missing between them (a date without a file, or a long outage).
+GAP_SPACINGS = 100
+
+
+def bar_spacing_us(timestamps: np.ndarray, default_us: int) -> float:
+    """Median spacing of the loaded bars, in microseconds.
+
+    The sampling interval only sets a minimum spacing: files with coarser
+    snapshots keep their own spacing, so the bars have to be measured.
+    """
+    if len(timestamps) < 2:
+        return float(default_us)
+    spacing = float(np.median(np.diff(timestamps)))
+    return spacing if spacing > 0 else float(default_us)
+
+
+def gap_before(timestamps: np.ndarray, spacing_us: float) -> np.ndarray:
+    """Mark each bar that follows a gap of more than ``GAP_SPACINGS`` spacings.
+
+    The first bar is never marked. Contiguous daily files joined at midnight
+    have no gap between them.
+    """
+    mask = np.zeros(len(timestamps), dtype=bool)
+    mask[1:] = np.diff(timestamps) > GAP_SPACINGS * spacing_us
+    return mask
+
 
 def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
     """Load a Tardis book_snapshot CSV and convert to the event format.

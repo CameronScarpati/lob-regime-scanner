@@ -560,3 +560,21 @@ class TestHMMFeatureCols:
         """The canonical CKS OFI is the model input; the proxy is not."""
         assert "ofi_cks_1" in HMM_FEATURE_COLS
         assert "ofi_1" not in HMM_FEATURE_COLS
+
+
+# ---------------------------------------------------------------------------
+# Gaps in the bars
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cut", [1, 5, 60, 195])
+def test_features_restart_after_a_gap(cut: int) -> None:
+    """Each stretch gets the features it would get if it were the whole series."""
+    df = _make_snapshot_df(200)
+    options = {"standardize": False, "vpin_bucket_volume": 200.0}
+
+    marked = build_feature_matrix(df, gaps=np.arange(200) == cut, **options)
+
+    for part in (slice(None, cut), slice(cut, None)):
+        alone = build_feature_matrix(df.iloc[part], **options)
+        pd.testing.assert_frame_equal(marked.iloc[part], alone)
