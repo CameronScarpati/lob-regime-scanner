@@ -10,7 +10,8 @@ Each CSV row is a full book snapshot with columns:
   bids[0].price, bids[0].amount, ..., bids[24].price, bids[24].amount
 
 The exchange column holds "synthetic", so a reader of the file can tell it
-from a Tardis download, which names the real exchange there.
+from a Tardis download, which names the real exchange there. The file name
+starts with it too, so a generated day never stands in for a download.
 """
 
 import gzip
@@ -169,7 +170,18 @@ def generate_realistic_data(
 
     Returns:
         List of generated file paths.
+
+    Raises:
+        ValueError: If n_days is more than the three days described above.
     """
+    day_configs = [
+        {"volatility": 0.000015, "drift": 0.0, "cascade_start_hour": None},
+        {"volatility": 0.00002, "drift": 0.0, "cascade_start_hour": 14, "cascade_duration_min": 45},
+        {"volatility": 0.000025, "drift": 0.0, "cascade_start_hour": None},
+    ]
+    if n_days > len(day_configs):
+        raise ValueError(f"n_days is {n_days}, but only {len(day_configs)} days are configured")
+
     if output_dir is None:
         output_dir = RAW_DIR
     output_dir = Path(output_dir)
@@ -182,16 +194,10 @@ def generate_realistic_data(
 
     header = _build_csv_header(N_LEVELS)
 
-    day_configs = [
-        {"volatility": 0.000015, "drift": 0.0, "cascade_start_hour": None},
-        {"volatility": 0.00002, "drift": 0.0, "cascade_start_hour": 14, "cascade_duration_min": 45},
-        {"volatility": 0.000025, "drift": 0.0, "cascade_start_hour": None},
-    ]
-
-    for day_idx in range(min(n_days, len(day_configs))):
+    for day_idx in range(n_days):
         day_date = base + timedelta(days=day_idx)
         date_str = day_date.strftime("%Y-%m-%d")
-        out_path = output_dir / f"bybit_book_snapshot_25_{date_str}_{symbol}.csv.gz"
+        out_path = output_dir / f"{SYNTHETIC_EXCHANGE}_book_snapshot_25_{date_str}_{symbol}.csv.gz"
 
         if out_path.exists():
             logger.info("Already exists: %s", out_path.name)
@@ -202,10 +208,17 @@ def generate_realistic_data(
         config = day_configs[day_idx]
         rows, price = _simulate_day(day_date, price, rng, **config)
 
-        with gzip.open(out_path, "wt", encoding="utf-8") as f:
-            f.write(header + "\n")
-            for row in rows:
-                f.write(f"{SYNTHETIC_EXCHANGE},{symbol},{row}\n")
+        # Written under a temporary name: an interrupted run must not leave a
+        # short file that the next run takes for a finished day.
+        part_path = out_path.with_name(out_path.name + ".part")
+        try:
+            with gzip.open(part_path, "wt", encoding="utf-8") as f:
+                f.write(header + "\n")
+                for row in rows:
+                    f.write(f"{SYNTHETIC_EXCHANGE},{symbol},{row}\n")
+            part_path.replace(out_path)
+        finally:
+            part_path.unlink(missing_ok=True)
 
         logger.info("Wrote %s (%d snapshots)", out_path.name, len(rows))
         paths.append(out_path)

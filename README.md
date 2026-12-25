@@ -158,7 +158,7 @@ python data/download.py --symbol BTCUSDT --start 2024-06-15 --end 2024-06-21 \
   --tardis-api-key YOUR_KEY
 ```
 
-Files are matched by the exact symbol in their name. Keep one exchange and data type per symbol in `data/raw/`: the pipeline stops with an error rather than join two order books into one series.
+Files are matched by the exact symbol in their name. Keep one exchange and data type per symbol in `data/raw/`: the pipeline stops with an error rather than join two order books into one series. Generated files are named `synthetic_...` and count as an exchange of their own, so pass `--start` and `--end` when they sit beside a download.
 
 <details>
 <summary><b>Download Options &amp; Supported Exchanges</b></summary>
