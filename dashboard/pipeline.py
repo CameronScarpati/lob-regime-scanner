@@ -50,6 +50,18 @@ def _resolve_split(n_rows: int, train_frac: float | None, n_states: int) -> int 
     return split_idx
 
 
+def _bar_interval_us(timestamps: np.ndarray, default_us: int) -> float:
+    """Median spacing of the loaded bars, in microseconds.
+
+    ``sample_interval_us`` only sets a minimum spacing: files with coarser
+    snapshots keep their own spacing, so the bars have to be measured.
+    """
+    if len(timestamps) < 2:
+        return float(default_us)
+    spacing = float(np.median(np.diff(timestamps)))
+    return spacing if spacing > 0 else float(default_us)
+
+
 class NoDataError(Exception):
     """Raised when no local data files are found."""
 
@@ -131,6 +143,8 @@ def run_pipeline(
                 "transition_matrix": np.ndarray,
             },
             "cumulative_pnl": np.ndarray,
+            "backtest_stats": dict,
+            "exchanges": list[str],      # sources named in the loaded files
         }
 
     Raises
@@ -241,7 +255,8 @@ def run_pipeline(
     returns = np.diff(np.log(mid), prepend=np.log(mid[0]))
 
     # Annualize from the actual bar interval (24/7 crypto market)
-    bars_per_year = 365.0 * 24 * 3600 * 1e6 / sample_interval_us
+    bar_interval_us = _bar_interval_us(snap_df["timestamp"].values, sample_interval_us)
+    bars_per_year = 365.0 * 24 * 3600 * 1e6 / bar_interval_us
 
     # Directional signal: canonical CKS OFI at depth 1, falling back to the
     # simple volume-delta proxy.
@@ -312,6 +327,8 @@ def run_pipeline(
             bt.n_trades,
         )
 
+    backtest_stats["bars_per_year"] = bars_per_year
+
     # ── Step 5: Prepare dashboard-compatible output ──────────────────────
 
     # Convert microsecond timestamps to datetime for dashboard display
@@ -345,6 +362,8 @@ def run_pipeline(
         else:
             feat_out[dst_col] = 0.0
 
+    exchanges = sorted(set(snap_df["exchange"]) - {""}) if "exchange" in snap_df.columns else []
+
     return {
         "snapshots": snap_out,
         "features": feat_out,
@@ -356,4 +375,5 @@ def run_pipeline(
         },
         "cumulative_pnl": bt_pnl,
         "backtest_stats": backtest_stats,
+        "exchanges": exchanges,
     }

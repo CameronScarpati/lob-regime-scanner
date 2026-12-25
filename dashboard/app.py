@@ -18,7 +18,7 @@ import sys
 
 import dash_mantine_components as dmc
 import numpy as np
-from dash import Dash, dcc
+from dash import Dash, _dash_renderer, dcc
 
 from dashboard._constants import PANEL_DESCRIPTIONS, REGIME_COLORS, REGIME_NAMES
 from dashboard.callbacks import register_callbacks
@@ -26,8 +26,13 @@ from dashboard.components.depth_surface import create_depth_surface_figure
 from dashboard.components.diagnostics import create_diagnostics_figure
 from dashboard.components.heatmap import create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
+from data.generate_realistic import SYNTHETIC_EXCHANGE
 
 logger = logging.getLogger(__name__)
+
+# dash-mantine-components 3 requires React 19 and Dash loads React 18 unless
+# told otherwise. This has to run before the Dash app is created.
+_dash_renderer._set_react_version("19.2.4")
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +77,24 @@ def _make_stat_item(label: str, value: str, color: str = "dimmed"):
             ),
         ],
     )
+
+
+def _source_label(exchanges: list[str], symbol: str) -> str:
+    """Name the data source from the exchanges recorded in the loaded files."""
+    if not exchanges:
+        return f"Unlabelled files ({symbol})"
+    names = [
+        "Synthetic generator" if name == SYNTHETIC_EXCHANGE else f"Tardis, {name}"
+        for name in exchanges
+    ]
+    return f"{' + '.join(names)} ({symbol})"
+
+
+def _bar_seconds(timestamps) -> float:
+    """Median spacing between consecutive bars, in seconds."""
+    if len(timestamps) < 2:
+        return 0.0
+    return float(timestamps.diff().dt.total_seconds().median())
 
 
 def _compute_regime_durations(states: np.ndarray) -> dict[int, float]:
@@ -222,7 +245,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     if args.demo:
         source_label = "Mock / Synthetic"
     else:
-        source_label = f"Tardis ({args.symbol})"
+        source_label = _source_label(data.get("exchanges", []), args.symbol)
 
     date_label = ""
     if args.start and args.end:
@@ -244,8 +267,12 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         for idx in mark_indices
     ]
 
-    # Regime duration statistics
-    regime_durs = _compute_regime_durations(hmm["states"])
+    # Regime duration statistics, converted from bars to seconds
+    bar_seconds = _bar_seconds(timestamps)
+    regime_durs = {
+        state: bars * bar_seconds
+        for state, bars in _compute_regime_durations(hmm["states"]).items()
+    }
 
     # Backtest statistics (with safe defaults)
     sharpe = bt_stats.get("sharpe_ratio", 0.0)
@@ -372,7 +399,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                         "Interval", size="xs", variant="light"
                                                     ),
                                                     dmc.Text(
-                                                        f"{args.sample_interval}ms",
+                                                        f"{bar_seconds * 1000:g}ms",
                                                         size="sm",
                                                         c="dimmed",
                                                     ),

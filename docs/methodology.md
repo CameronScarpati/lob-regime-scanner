@@ -224,7 +224,7 @@ The signal exploits regime transitions as entry/exit triggers:
 | Hit rate | Fraction of completed trades with positive net PnL |
 | Profit per trade | Mean net PnL across all completed trades |
 
-`bars_per_year` is computed from the actual bar interval of the input series (the pipeline passes `365 × 24 × 3600 × 10⁶ / sample_interval_us` for a 24/7 crypto market), so a 100ms-sampled run is annualized consistently rather than assuming 1-second bars. Annualizing a sub-second Sharpe over a continuous year still extrapolates heavily, so the figure should be treated as a diagnostic, not a performance estimate.
+`bars_per_year` is computed from the actual bar interval of the input series (the pipeline passes `365 × 24 × 3600 × 10⁶` divided by the median spacing of the loaded timestamps in microseconds, for a 24/7 crypto market), so files whose snapshots are coarser than the sampling setting are annualized at their own spacing. Annualizing a sub-second Sharpe over a continuous year still extrapolates heavily, so the figure should be treated as a diagnostic, not a performance estimate.
 
 ---
 

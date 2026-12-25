@@ -20,13 +20,15 @@
 <br>
 
 <p align="center">
-  <img src="docs/dashboard_screenshot.png" alt="Four-panel dashboard: order book heatmap with regime overlay, HMM state probabilities, 3D depth surface, and toxicity diagnostics" width="95%"/>
+  <img src="docs/dashboard_synthetic_pipeline.png" alt="Four-panel dashboard from a pipeline run on synthetic data: order book heatmap with regime overlay, filtered HMM state probabilities with the fitted transition matrix, 3D depth surface, and microstructure diagnostics" width="95%"/>
 </p>
 
 <p align="center"><i>
-  Four-panel interactive dashboard: Bookmap-style LOB heatmap with regime overlay,
-  HMM state probabilities, 3D depth surface, and toxicity diagnostics (VPIN, OFI, spread, PnL).
+  Pipeline output on synthetic data from <code>data/generate_realistic.py</code>, not market data.
 </i></p>
+
+Reproduce the image: `python data/generate_realistic.py`, then `python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050`.
+Reproduce the gross, net and restart figures: `python scripts/reproduce_results.py` (about two minutes; prints to the terminal).
 
 <br>
 
