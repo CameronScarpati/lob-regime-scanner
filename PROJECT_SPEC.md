@@ -159,11 +159,11 @@ The number of states (3) is a starting point. Use BIC/AIC to evaluate 2, 3, 4, a
 from hmmlearn import GaussianHMM
 
 model = GaussianHMM(
-    n_components=3,         # number of hidden states
+    n_components=3,  # number of hidden states
     covariance_type="full",  # planned; the as-built default uses "diag"
     n_iter=200,
     random_state=42,
-    verbose=True
+    verbose=True,
 )
 
 # Fit on training data (first 70% of time series)
