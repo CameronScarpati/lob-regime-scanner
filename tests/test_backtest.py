@@ -291,3 +291,24 @@ class TestGaps:
         plain = _run(states, returns, ofi)
         marked = _run(states, returns, ofi, gaps=np.zeros(300, dtype=bool))
         np.testing.assert_array_equal(plain.pnl, marked.pnl)
+
+
+class TestEntryRule:
+    """While flat, any Trending bar opens a position, except after Toxic or in a cooldown.
+
+    With zero returns and a fee, PnL is non-zero only on entry and exit bars.
+    """
+
+    def test_no_entry_on_the_bar_after_toxic(self):
+        states = [QUIET, TOXIC, TRENDING, TRENDING, TRENDING]
+        result = _run(states, np.zeros(5), np.ones(5), fee_bps=1.0)
+        # Bar 2 follows Toxic, so the entry is on bar 3, inside the run; 4 is the last bar.
+        assert np.flatnonzero(result.pnl).tolist() == [3, 4]
+
+    def test_entry_in_the_middle_of_a_trending_run_after_the_cooldown(self):
+        returns = np.zeros(10)
+        returns[3] = -0.01
+        result = _run([TRENDING] * 10, returns, np.ones(10), fee_bps=1.0, cooldown_bars=3)
+        # No Quiet bar anywhere: entered on 1, stopped on 3, entered again on 6.
+        assert np.flatnonzero(result.pnl).tolist() == [1, 3, 6, 9]
+        assert result.n_trades == 2

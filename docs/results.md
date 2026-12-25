@@ -105,9 +105,10 @@ segment for both states that appear there.
 
 ## 5. Backtest
 
-A deliberately simple regime-conditional rule is included: enter on a
-Quiet-to-Trending transition in the order-flow direction, flatten on Toxic
-detection. It is a visualization aid, not a strategy.
+A deliberately simple regime-conditional rule is included: while flat, enter on
+any Trending bar in the order-flow direction, unless the bar before was Toxic or
+a cooldown is running, and flatten on Toxic detection. It is a visualization aid,
+not a strategy.
 
 The backtest runs on causally decoded states (filtered, not smoothed; see
 methodology Section 2.3), applies next-bar execution, and charges a 5.5 bps fee

@@ -98,7 +98,8 @@ def run_backtest(
     """Run a simple regime-conditional strategy.
 
     Strategy:
-    - Enter on any transition into Trending in OFI direction.
+    - While flat, enter on any Trending bar in OFI direction, unless the bar
+      before was Toxic. No transition into Trending is needed.
     - Hold while Trending persists.
     - Flatten on Toxic detection, return to Quiet, or stop-loss.
     - Wait cooldown_bars after each exit before re-entering.
@@ -201,7 +202,7 @@ def run_backtest(
                 close_trade(t)
                 continue
 
-        # Entry: transition into Trending, with cooldown respected
+        # Entry: any Trending bar while flat, not right after Toxic or in a cooldown
         if (
             position == 0.0
             and not gaps[t]

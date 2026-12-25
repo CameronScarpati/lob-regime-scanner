@@ -210,9 +210,9 @@ What this still is not: a robust out-of-sample validation. The sample is a singl
 
 ### 4.2 Strategy Logic
 
-The signal exploits regime transitions as entry/exit triggers:
+The signal uses the decoded regime of each bar as its entry and exit trigger:
 
-- **Entry:** When the model detects a Quiet-to-Trending transition, enter a position in the direction of OFI (long if OFI > 0, short if OFI < 0).
+- **Entry:** While flat, enter on any bar the model labels Trending, in the direction of the smoothed OFI (long if it is above zero, short otherwise). No position is opened when the bar before was Toxic, within the cooldown after an exit (30 bars by default), on the first bar of the series or on the first bar after a gap. The entry does not need a Quiet-to-Trending transition: after a stop-loss, the rule enters again inside the same Trending run once the cooldown has passed.
 - **Exit (risk):** When the model detects a Toxic regime, flatten all positions immediately.
 - **Exit (mean-reversion):** When the model detects a return to Quiet, close the position.
 

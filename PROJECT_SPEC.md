@@ -194,7 +194,7 @@ After decoding regimes, compute:
 ### 3.3 Simple Regime-Conditional Trading Signal
 
 Backtest a minimal strategy to check whether the detected regimes carry information about forward returns. (As built this became stricter than planned: causally decoded states, next-bar execution, and taker fees plus slippage, with headline numbers on a held-out segment. See `docs/methodology.md` Section 4.1.)
-- When the model detects a transition from Quiet-to-Trending, enter a position in the direction of OFI
+- While flat, enter on any bar labeled Trending, in the direction of OFI, unless the bar before was Toxic or a cooldown is running
 - When the model detects Toxic/Stressed, flatten all positions
 - Compute Sharpe ratio, max drawdown, hit rate, and profit per trade
 - **Important:** this is NOT the point of the project: the regime detection and visualization are. The backtest is a validation that the detected regimes contain useful information. Keep it simple.

@@ -46,8 +46,9 @@ PANEL_DESCRIPTIONS = {
         "quoted spread, and cumulative PnL from an illustrative "
         "regime-aware strategy (see the Strategy Performance bar above for "
         "the execution and cost assumptions behind this run). "
-        "The strategy enters in the OFI direction on Quiet\u2192Trending "
-        "transitions and flattens when a Toxic regime is detected. "
+        "While flat, the strategy enters in the OFI direction on any "
+        "Trending bar, except right after a Toxic bar or during a cooldown, "
+        "and flattens when a Toxic regime is detected. "
         "Coloured dotted lines show regime-conditional means."
     ),
 }

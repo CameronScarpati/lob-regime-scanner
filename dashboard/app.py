@@ -279,7 +279,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     is_synthetic = bool(bt_stats.get("synthetic", False))
     if is_synthetic:
         bt_caption = (
-            "(Regime-conditional: enter Quiet→Trending, "
+            "(Regime-conditional: enter on Trending in the OFI direction, "
             "flatten on Toxic · synthetic demo data, no execution or cost "
             "model · illustrative)"
         )
@@ -287,7 +287,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     elif is_walk_forward:
         train_pct = round(bt_stats.get("train_frac", 0.7) * 100)
         bt_caption = (
-            "(Regime-conditional: enter Quiet→Trending, "
+            "(Regime-conditional: enter on Trending in the OFI direction, "
             f"flatten on Toxic · held-out {100 - train_pct}% after a "
             f"{train_pct}% walk-forward fit · next-bar execution, net of "
             "fees and slippage · illustrative)"
@@ -295,7 +295,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         sharpe_label = "Sharpe (OOS, net)"
     else:
         bt_caption = (
-            "(Regime-conditional: enter Quiet→Trending, "
+            "(Regime-conditional: enter on Trending in the OFI direction, "
             "flatten on Toxic · in-sample · next-bar execution, net of fees "
             "and slippage · illustrative)"
         )
