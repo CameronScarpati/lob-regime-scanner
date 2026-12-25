@@ -15,7 +15,7 @@ from dashboard._mock_data import (
     generate_snapshots,
     generate_transition_matrix,
 )
-from dashboard.components.depth_surface import create_depth_surface_figure
+from dashboard.components.depth_surface import _build_depth_grid, create_depth_surface_figure
 from dashboard.components.diagnostics import create_diagnostics_figure
 from dashboard.components.heatmap import _build_volume_matrix, create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
@@ -448,3 +448,17 @@ def test_heatmap_drops_only_the_missing_level():
 
     assert np.isfinite(volume).all()
     np.testing.assert_allclose(full[:, 7].sum() - volume[:, 7].sum(), missing)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="the depth surface smooths over a missing level, which turns every neighbouring cell into NaN",
+)
+def test_a_missing_level_leaves_the_rest_of_the_depth_surface_intact():
+    snapshots = generate_snapshots(n_timestamps=200)
+    snapshots.loc[100, ["ask_price_10", "ask_qty_10"]] = np.nan
+
+    _, _, volume, _ = _build_depth_grid(snapshots)
+
+    assert np.isnan(volume).sum() <= 1

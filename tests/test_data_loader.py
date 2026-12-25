@@ -454,3 +454,46 @@ def test_rows_of_different_files_never_share_an_id(tmp_path, write_rows, five_ro
 
     assert events["update_id"].nunique() == 10
     assert (events.groupby("update_id").size() == 50).all()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a start with a time of day is compared with the file date as text, so that day is left out",
+)
+def test_a_start_time_keeps_the_file_of_that_day(tmp_path, write_rows, five_rows):
+    path = write_rows(tmp_path, five_rows, day="2025-02-01")
+
+    assert find_files(tmp_path, "BTCUSDT", start="2025-02-01 12:00") == [path]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=KeyError,
+    reason="an incremental_book_L2 file, which the downloader offers, has no level columns, and the snapshot loader fails on a column name",
+)
+def test_an_incremental_file_is_refused_with_a_clear_error(tmp_path):
+    path = tmp_path / "bybit_incremental_book_L2_2024-01-01_BTCUSDT.csv"
+    path.write_text(
+        "exchange,symbol,timestamp,local_timestamp,is_snapshot,side,price,amount\n"
+        "bybit,BTCUSDT,1704067200000000,1704067200000001,true,bid,42000,1\n"
+    )
+
+    with pytest.raises(ValueError, match=r"incremental|snapshot"):
+        load_snapshots(path)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="load() writes no event for an empty book side, so the previous levels of that side stay in the book",
+)
+def test_a_snapshot_with_an_empty_side_empties_that_side(tmp_path):
+    path = tmp_path / "book.csv"
+    path.write_text(
+        f"{HEADER}\n{FIRST_US},1,102,1,103,1,101,1,100,1\n{FIRST_US + 1},2,102,1,103,1,,,,\n"
+    )
+
+    last = reconstruct(load(path), 2)[-1]
+
+    assert np.isnan(last["bid_price_1"])

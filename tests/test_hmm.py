@@ -554,3 +554,30 @@ class TestIntegration:
         ofi = X[:, 0]
         bt = run_backtest(states, returns_dict["1s"], ofi)
         assert bt.pnl.shape == (len(X),)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ValueError,
+    reason='fit() passes hmmlearn a covariance array of the wrong shape for "spherical"',
+)
+def test_spherical_covariance_can_be_fitted():
+    features, _ = _make_regime_data()
+
+    detector = RegimeDetector(covariance_type="spherical").fit(features, n_restarts=1)
+
+    assert set(detector.predict_filtered(features)) <= {0, 1, 2}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="hmmlearn reports convergence when EM only reaches its iteration limit, and fit() passes that on",
+)
+def test_a_fit_stopped_by_the_iteration_limit_is_not_reported_as_converged():
+    features, _ = _make_regime_data()
+    detector = RegimeDetector(covariance_type="diag", n_iter=2).fit(features, n_restarts=1)
+    history = detector.diagnostics.monitor_history
+
+    assert history[-1] - history[-2] > 1.0
+    assert not detector.diagnostics.converged
