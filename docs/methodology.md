@@ -189,7 +189,7 @@ BIC penalizes model complexity more heavily than AIC (via the ln(*T*) term vs. t
 
 ### 3.2 Selection Procedure
 
-For each candidate *K*, we fit the HMM, compute BIC and AIC, and select the *K* that minimizes each criterion. The sweep is implemented in `select_model`. The default pipeline uses *K* = 3, chosen for interpretability rather than asserted as provably optimal. No BIC result is recorded in the repository; the sweep is a diagnostic and does not set the default.
+For each candidate *K*, we fit the HMM, compute BIC and AIC, and select the *K* that minimizes each criterion. The sweep is implemented in `select_model`. The default pipeline uses *K* = 3, chosen for interpretability rather than asserted as provably optimal. The sweep in `notebooks/03_hmm_fitting.ipynb`, on generated snapshots, has its lowest BIC at the largest *K* tried, so it names no count; the sweep is a diagnostic and does not set the default.
 
 ---
 
