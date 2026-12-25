@@ -157,12 +157,16 @@ def _reconstruct_python(
     snapshots: list[dict] = []
     current_ts: int = -1
 
-    grouped = events.sort_values(["timestamp_us", "seq"]).groupby(
-        ["timestamp_us", "type", "update_id"], sort=True
-    )
+    # Walk runs of consecutive events that belong to one update, in sequence
+    # order, as the C++ engine does. Grouping by type instead would apply a
+    # delta before the snapshot it follows when both carry one timestamp.
+    events = events.sort_values(["timestamp_us", "seq"])
+    update = events[["timestamp_us", "type", "update_id"]]
+    run_id = (update != update.shift()).any(axis=1).cumsum()
 
-    for (ts_us, rec_type, _uid), group in grouped:
-        ts_us = int(ts_us)
+    for _, group in events.groupby(run_id, sort=False):
+        ts_us = int(group["timestamp_us"].iloc[0])
+        rec_type = group["type"].iloc[0]
 
         # Emit the row for the previous timestamp before applying any update
         # stamped later, so a row stamped t reflects only updates at or before t.

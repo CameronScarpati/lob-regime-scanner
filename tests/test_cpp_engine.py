@@ -117,6 +117,24 @@ def _make_events(
     )
 
 
+def _assert_same_books(events: pd.DataFrame, n_levels: int) -> list[dict]:
+    """Check that the Python and C++ paths give the same rows, and return them."""
+    py_snaps = reconstruct(events, n_levels=n_levels, use_cpp=False)
+    cpp_snaps = reconstruct(events, n_levels=n_levels, use_cpp=True)
+
+    assert len(py_snaps) == len(cpp_snaps)
+    for py_row, cpp_row in zip(py_snaps, cpp_snaps, strict=True):
+        assert py_row.keys() == cpp_row.keys()
+        for k in py_row:
+            py_val = py_row[k]
+            cpp_val = cpp_row[k]
+            if isinstance(py_val, float) and math.isnan(py_val):
+                assert math.isnan(cpp_val), f"Mismatch on {k}: py=NaN, cpp={cpp_val}"
+            else:
+                assert py_val == cpp_val, f"Mismatch on {k}: py={py_val}, cpp={cpp_val}"
+    return py_snaps
+
+
 class TestBatchReconstruct:
     def test_snapshot_only(self):
         events = _make_events(
@@ -205,19 +223,25 @@ class TestBatchReconstruct:
             ],
         )
 
-        py_snaps = reconstruct(events, n_levels=3, use_cpp=False)
-        cpp_snaps = reconstruct(events, n_levels=3, use_cpp=True)
+        assert len(_assert_same_books(events, n_levels=3)) == 5
 
-        assert len(py_snaps) == len(cpp_snaps)
-        for py_row, cpp_row in zip(py_snaps, cpp_snaps, strict=False):
-            assert py_row.keys() == cpp_row.keys()
-            for k in py_row:
-                py_val = py_row[k]
-                cpp_val = cpp_row[k]
-                if isinstance(py_val, float) and math.isnan(py_val):
-                    assert math.isnan(cpp_val), f"Mismatch on {k}: py=NaN, cpp={cpp_val}"
-                else:
-                    assert py_val == cpp_val, f"Mismatch on {k}: py={py_val}, cpp={cpp_val}"
+    def test_cpp_matches_python_when_updates_share_one_timestamp(self):
+        """A snapshot, a delta, a second snapshot and a delta, all stamped alike."""
+        events = pd.DataFrame(
+            [
+                (1000, "snapshot", "bid", 50.0, 3.0, 1, 1),
+                (1000, "snapshot", "ask", 51.0, 3.0, 1, 1),
+                (1000, "delta", "bid", 50.0, 9.0, 2, 2),
+                (1000, "snapshot", "bid", 49.0, 4.0, 3, 3),
+                (1000, "delta", "bid", 49.0, 7.0, 4, 4),
+                (1000, "delta", "ask", 51.0, 8.0, 4, 4),
+            ],
+            columns=["timestamp_us", "type", "side", "price", "qty", "update_id", "seq"],
+        )
+
+        (row,) = _assert_same_books(events, n_levels=2)
+
+        assert (row["bid_price_1"], row["bid_qty_1"], row["ask_qty_1"]) == (49.0, 7.0, 8.0)
 
 
 class TestBatchReconstructDirect:
