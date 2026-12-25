@@ -6,11 +6,14 @@ stitched PnL curve aligns with the decoded states, and the decode driving
 the backtest is causal.
 """
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from dashboard import pipeline as pipeline_mod
+from dashboard.app import create_app, parse_args
 from dashboard.pipeline import _bar_returns, _resolve_split, run_pipeline
 from src.backtest import run_backtest
 from src.features import N_LEVELS
@@ -371,3 +374,32 @@ def test_a_missing_mid_is_not_carried_across_a_gap():
     gaps = np.array([False, False, True, False, False])
 
     np.testing.assert_allclose(_bar_returns(mid, gaps), [0.0, 0.0, 0.0, 0.0, np.log(91 / 90)])
+
+
+# ---------------------------------------------------------------------------
+# Files with fewer than ten book levels a side
+# ---------------------------------------------------------------------------
+
+
+def _keep_levels(rows: pd.DataFrame, n_levels: int) -> pd.DataFrame:
+    """Drop every price and amount column at or beyond level *n_levels*."""
+    keep = []
+    for column in rows.columns:
+        level = re.search(r"\[(\d+)\]", column)
+        if level is None or int(level.group(1)) < n_levels:
+            keep.append(column)
+    return rows[keep]
+
+
+def test_dashboard_builds_from_ten_levels(raw_dir, write_rows, generated_rows):
+    write_rows(raw_dir, _keep_levels(generated_rows.head(300), 10))
+
+    assert create_app(parse_args([])).layout is not None
+
+
+def test_five_level_file_is_refused_by_depth(raw_dir, write_rows, generated_rows):
+    rows = _keep_levels(generated_rows.head(300), 5)
+    write_rows(raw_dir, rows, data_type="book_snapshot_5")
+
+    with pytest.raises(ValueError, match="hold 5 book levels a side"):
+        create_app(parse_args([]))

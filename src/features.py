@@ -477,7 +477,22 @@ def build_feature_matrix(
     Returns
     -------
     DataFrame of shape (T, F) with all computed features.
+
+    Raises
+    ------
+    ValueError
+        If *df* holds fewer than ``N_LEVELS`` book levels a side.
     """
+    depth = min(
+        sum(f"{side}_qty_{level}" in df.columns for level in range(1, N_LEVELS + 1))
+        for side in ("bid", "ask")
+    )
+    if depth < N_LEVELS:
+        raise ValueError(
+            f"The snapshots hold {depth} book levels a side, but the features need "
+            f"{N_LEVELS}. Use a deeper data type such as book_snapshot_25."
+        )
+
     if gaps is not None and np.any(gaps):
         if vpin_bucket_volume is None:
             vpin_bucket_volume = estimate_vpin_bucket_volume(df)

@@ -152,7 +152,6 @@ def download(
         exchange: Exchange name (bybit, binance, okx, deribit).
         data_type: Tardis data type. Recommended:
             'book_snapshot_25' — top 25 levels per side, snapshot on every change
-            'book_snapshot_5'  — top 5 levels (smaller files)
             'incremental_book_L2' — raw incremental updates
         api_key: Tardis API key. Empty string uses free sample data
             (only 1st of each month available).
@@ -267,7 +266,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--data-type",
         default="book_snapshot_25",
-        choices=["book_snapshot_25", "book_snapshot_5", "incremental_book_L2"],
+        choices=["book_snapshot_25", "incremental_book_L2"],
         help="Tardis data type (default: book_snapshot_25)",
     )
     parser.add_argument(
