@@ -76,8 +76,11 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
             side: str ('bid' or 'ask')
             price: float64
             qty: float64
-            update_id: int64 (always 0)
-            seq: int64 (always 0)
+            update_id: int64 (row number of the snapshot in the file)
+            seq: int64 (same as update_id)
+
+        Rows are sorted by timestamp, then by row number, so two snapshots
+        with one timestamp stay apart and in file order.
     """
     path = Path(path)
 
@@ -109,6 +112,7 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
         timestamps = timestamps * 1000
 
     n_rows = len(df)
+    row_ids = np.arange(n_rows, dtype=np.int64)
     frames = []
 
     # Vectorized extraction — process all rows at once per level
@@ -131,8 +135,8 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
                     "side": side,
                     "price": prices[mask],
                     "qty": qtys[mask],
-                    "update_id": np.int64(0),
-                    "seq": np.int64(0),
+                    "update_id": row_ids[mask],
+                    "seq": row_ids[mask],
                 }
             )
             frames.append(level_df)
@@ -143,7 +147,7 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
         )
 
     result = pd.concat(frames, ignore_index=True)
-    result = result.sort_values("timestamp_us").reset_index(drop=True)
+    result = result.sort_values(["timestamp_us", "seq"]).reset_index(drop=True)
 
     logger.info(
         "Loaded %d rows from Tardis snapshot %s (%d snapshots, %d+%d levels/side, ts range %.3fs)",
@@ -246,7 +250,7 @@ def load_directory(
     Args:
         directory: Path to directory containing data files.
         symbol: If set, only load files named for exactly this symbol.
-        sort: Sort by timestamp after concatenation.
+        sort: Sort by timestamp, then by source row, after concatenation.
         **kwargs: Passed to the underlying loader.
 
     Returns:
@@ -265,13 +269,19 @@ def load_directory(
         )
     _require_one_series(files)
 
+    next_id = 0
     for f in files:
         logger.info("Loading %s ...", f.name)
-        frames.append(load(f, **kwargs))
+        frame = load(f, **kwargs)
+        if not frame.empty:
+            # Number the rows on from the last file, so no id is used twice.
+            frame[["update_id", "seq"]] += next_id
+            next_id = int(frame["seq"].max()) + 1
+        frames.append(frame)
 
     df = pd.concat(frames, ignore_index=True)
     if sort:
-        df = df.sort_values("timestamp_us").reset_index(drop=True)
+        df = df.sort_values(["timestamp_us", "seq"]).reset_index(drop=True)
 
     logger.info("Loaded %d total rows from %d files", len(df), len(files))
     return df

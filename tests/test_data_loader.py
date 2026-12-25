@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.book_reconstructor import reconstruct
 from src.data_loader import (
     GAP_SPACINGS,
     bar_spacing_us,
@@ -413,3 +414,43 @@ def test_a_file_with_another_name_is_read_only_when_no_symbol_is_asked_for(tmp_p
 
     assert find_files(tmp_path) == [path]
     assert find_files(tmp_path, "BTCUSDT") == []
+
+
+# ---------------------------------------------------------------------------
+# Snapshots that share one timestamp
+# ---------------------------------------------------------------------------
+
+HEADER = (
+    "timestamp,local_timestamp,"
+    "asks[0].price,asks[0].amount,asks[1].price,asks[1].amount,"
+    "bids[0].price,bids[0].amount,bids[1].price,bids[1].amount"
+)
+FIRST_US = 1_704_067_200_000_000
+
+
+def _last_book(folder, second_us: int) -> tuple[float, float, float]:
+    """Best bid, best ask and spread after two snapshots, the second one stamped *second_us*."""
+    path = folder / "book.csv"
+    path.write_text(
+        f"{HEADER}\n{FIRST_US},1,102,1,103,1,101,1,100,1\n{second_us},2,100,1,101,1,99,1,98,1\n"
+    )
+    book = reconstruct(load(path), 2, use_cpp=False)[-1]
+    return book["bid_price_1"], book["ask_price_1"], book["spread"]
+
+
+def test_later_snapshot_replaces_the_earlier_one(tmp_path):
+    assert _last_book(tmp_path, FIRST_US + 1) == (99.0, 100.0, 1.0)
+
+
+def test_second_snapshot_of_a_timestamp_replaces_the_first(tmp_path):
+    assert _last_book(tmp_path, FIRST_US) == (99.0, 100.0, 1.0)
+
+
+def test_rows_of_different_files_never_share_an_id(tmp_path, write_rows, five_rows):
+    write_rows(tmp_path, five_rows, day="2025-02-01")
+    write_rows(tmp_path, five_rows, day="2025-02-02")
+
+    events = load_directory(tmp_path, symbol="BTCUSDT")
+
+    assert events["update_id"].nunique() == 10
+    assert (events.groupby("update_id").size() == 50).all()
