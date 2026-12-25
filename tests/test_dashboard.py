@@ -17,7 +17,7 @@ from dashboard._mock_data import (
 )
 from dashboard.components.depth_surface import create_depth_surface_figure
 from dashboard.components.diagnostics import create_diagnostics_figure
-from dashboard.components.heatmap import create_heatmap_figure
+from dashboard.components.heatmap import _build_volume_matrix, create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
 
 # ---------------------------------------------------------------------------
@@ -418,3 +418,33 @@ def test_regime_durations_are_in_seconds_for_five_second_bars(durations):
     shown, true_seconds = durations(5)
 
     assert shown == pytest.approx(true_seconds, abs=0.5)
+
+
+# ---------------------------------------------------------------------------
+# Snapshots with missing book levels
+# ---------------------------------------------------------------------------
+
+
+def test_dashboard_builds_when_every_level_is_present(raw_dir, write_rows, generated_rows):
+    write_rows(raw_dir, generated_rows.head(300))
+
+    assert app_mod.create_app(app_mod.parse_args([])).layout is not None
+
+
+def test_dashboard_builds_when_one_level_is_missing(raw_dir, write_rows, generated_rows):
+    rows = generated_rows.head(300).copy()
+    rows.loc[100, ["asks[9].price", "asks[9].amount"]] = np.nan
+    write_rows(raw_dir, rows)
+
+    assert app_mod.create_app(app_mod.parse_args([])).layout is not None
+
+
+def test_heatmap_drops_only_the_missing_level():
+    snapshots = generate_snapshots(n_timestamps=20)
+    _, _, full = _build_volume_matrix(snapshots)
+    missing = snapshots.loc[7, "ask_qty_4"]
+    snapshots.loc[7, ["ask_price_4", "ask_qty_4"]] = np.nan
+    _, _, volume = _build_volume_matrix(snapshots)
+
+    assert np.isfinite(volume).all()
+    np.testing.assert_allclose(full[:, 7].sum() - volume[:, 7].sum(), missing)

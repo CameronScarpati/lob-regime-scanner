@@ -50,14 +50,13 @@ def _build_volume_matrix(
 
     for t in range(n_t):
         for lvl in range(n_levels):
-            bp = bid_prices[t, lvl]
-            idx = int((bp - p_min) / bin_width)
-            if 0 <= idx < n_price_bins:
-                volume_matrix[idx, t] += bid_vols[t, lvl]
-            ap = ask_prices[t, lvl]
-            idx = int((ap - p_min) / bin_width)
-            if 0 <= idx < n_price_bins:
-                volume_matrix[idx, t] += ask_vols[t, lvl]
+            for prices, vols in ((bid_prices, bid_vols), (ask_prices, ask_vols)):
+                price = prices[t, lvl]
+                if not np.isfinite(price):
+                    continue  # the book holds fewer levels than this one
+                idx = int((price - p_min) / bin_width)
+                if 0 <= idx < n_price_bins:
+                    volume_matrix[idx, t] += vols[t, lvl]
 
     return price_axis, snapshots["timestamp"].values, volume_matrix
 
