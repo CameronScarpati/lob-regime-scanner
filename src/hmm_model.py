@@ -49,7 +49,11 @@ class ModelSelection:
 
 @dataclass
 class Diagnostics:
-    """Model diagnostics container."""
+    """Model diagnostics container.
+
+    ``converged`` is True only if the last EM iteration gained less than the
+    tolerance, not when EM stopped at its iteration limit.
+    """
 
     log_likelihood: float = 0.0
     n_iter: int = 0
@@ -122,10 +126,8 @@ class RegimeDetector:
             for i in range(len(covars)):
                 covars[i] = (covars[i] + covars[i].T) / 2.0 + eye
             self.model._covars_ = covars
-        elif self.covariance_type == "diag":
+        elif self.covariance_type in ("diag", "spherical"):
             self.model._covars_ = np.maximum(self.model._covars_, floor)
-        elif self.covariance_type == "spherical":
-            self.model.covars_ = np.maximum(self.model.covars_, floor)
 
     def fit(
         self,
@@ -182,11 +184,13 @@ class RegimeDetector:
         self._regularize_covars(arr.shape[1])
 
         self._fitted = True
+        history = list(self.model.monitor_.history)
         self._diagnostics = Diagnostics(
             log_likelihood=best_score,
             n_iter=self.model.monitor_.iter,
-            converged=self.model.monitor_.converged,
-            monitor_history=list(self.model.monitor_.history),
+            # hmmlearn's own flag is also True at the iteration limit
+            converged=len(history) >= 2 and bool(history[-1] - history[-2] < self.model.tol),
+            monitor_history=history,
         )
         self._sort_states_by_volatility(arr)
         return self
@@ -197,16 +201,14 @@ class RegimeDetector:
         if self.model is None:
             return
         # Use trace of covariance as a volatility proxy
-        # Use internal _covars_ for diag (compact shape n_components x n_features)
-        if self.covariance_type == "diag":
+        # Use internal _covars_ for diag and spherical. After a fit both have the
+        # compact shape n_components x n_features; spherical repeats one variance.
+        if self.covariance_type in ("diag", "spherical"):
             raw_covars = self.model._covars_  # shape (n_components, n_features)
             vol = np.array([np.sum(c) for c in raw_covars])
         elif self.covariance_type == "full":
             raw_covars = self.model.covars_
             vol = np.array([np.trace(c) for c in raw_covars])
-        elif self.covariance_type == "spherical":
-            raw_covars = self.model.covars_
-            vol = np.array(raw_covars)
         else:  # tied
             return  # can't reorder with tied covariance
 
@@ -218,7 +220,7 @@ class RegimeDetector:
         self.model.startprob_ = self.model.startprob_[order]
         self.model.transmat_ = self.model.transmat_[order][:, order]
 
-        if self.covariance_type == "diag":
+        if self.covariance_type in ("diag", "spherical"):
             self.model._covars_ = raw_covars[order]
         elif self.covariance_type == "full":
             reordered = raw_covars[order].copy()
@@ -226,8 +228,6 @@ class RegimeDetector:
             for i in range(len(reordered)):
                 reordered[i] = (reordered[i] + reordered[i].T) / 2.0
             self.model._covars_ = reordered
-        elif self.covariance_type == "spherical":
-            self.model.covars_ = raw_covars[order]
 
     def predict(self, X: pd.DataFrame | np.ndarray) -> np.ndarray:
         """Decode most likely state sequence (Viterbi).

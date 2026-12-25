@@ -556,11 +556,6 @@ class TestIntegration:
         assert bt.pnl.shape == (len(X),)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason='fit() passes hmmlearn a covariance array of the wrong shape for "spherical"',
-)
 def test_spherical_covariance_can_be_fitted():
     features, _ = _make_regime_data()
 
@@ -569,11 +564,6 @@ def test_spherical_covariance_can_be_fitted():
     assert set(detector.predict_filtered(features)) <= {0, 1, 2}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="hmmlearn reports convergence when EM only reaches its iteration limit, and fit() passes that on",
-)
 def test_a_fit_stopped_by_the_iteration_limit_is_not_reported_as_converged():
     features, _ = _make_regime_data()
     detector = RegimeDetector(covariance_type="diag", n_iter=2).fit(features, n_restarts=1)
@@ -581,3 +571,28 @@ def test_a_fit_stopped_by_the_iteration_limit_is_not_reported_as_converged():
 
     assert history[-1] - history[-2] > 1.0
     assert not detector.diagnostics.converged
+
+
+def test_spherical_states_are_ordered_and_decoded_like_the_true_ones():
+    features, truth = _make_regime_data()
+
+    detector = RegimeDetector(covariance_type="spherical").fit(features, n_restarts=10)
+
+    variances = detector.model._covars_
+    assert (np.diff(variances.sum(axis=1)) >= 0).all()
+    assert (variances == variances[:, :1]).all()  # one variance per state
+    for states in (detector.predict(features), detector.predict_filtered(features)):
+        assert (states == truth).mean() > 0.9
+
+
+def test_a_fit_that_meets_the_tolerance_on_its_last_iteration_has_converged():
+    features, _ = _make_regime_data()
+    free = RegimeDetector(covariance_type="diag").fit(features).diagnostics
+    assert free.converged and free.n_iter < 200
+
+    limited = RegimeDetector(covariance_type="diag", n_iter=free.n_iter).fit(features).diagnostics
+    one_short = RegimeDetector(covariance_type="diag", n_iter=free.n_iter - 1).fit(features)
+
+    assert limited.converged
+    assert not one_short.diagnostics.converged
+    assert not RegimeDetector(covariance_type="diag", n_iter=1).fit(features).diagnostics.converged
