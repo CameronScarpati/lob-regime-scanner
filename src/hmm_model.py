@@ -61,6 +61,36 @@ class Diagnostics:
     monitor_history: list[float] = field(default_factory=list)
 
 
+# A scaled column is a combination of others if less than this share of its spread
+# is left after a least-squares fit on them. The covariance squares the share,
+# so below about 1e-8 it cannot be told from zero in double precision.
+DEPENDENT_TOL = 1e-8
+
+
+def _describe_dependent_columns(scaled: np.ndarray, names: list[str]) -> list[str]:
+    """Name each column that is constant or a combination of earlier columns.
+
+    *scaled* holds columns with zero mean and unit variance; a constant column
+    is all zeros.
+    """
+    kept: list[int] = []
+    basis = np.empty((len(scaled), 0))
+    found = []
+    for j, name in enumerate(names):
+        rest = scaled[:, j] / np.sqrt(len(scaled))
+        for _ in range(2):  # the second pass removes the rounding error of the first
+            rest = rest - basis @ (basis.T @ rest)
+        size = np.linalg.norm(rest)
+        if size > DEPENDENT_TOL:
+            kept.append(j)
+            basis = np.column_stack([basis, rest / size])
+            continue
+        weights = np.linalg.lstsq(scaled[:, kept], scaled[:, j], rcond=None)[0]
+        sources = [names[k] for k, w in zip(kept, weights, strict=True) if abs(w) > 1e-6]
+        found.append(f"{name} (from {', '.join(sources)})" if sources else f"{name} (constant)")
+    return found
+
+
 class RegimeDetector:
     """Gaussian HMM wrapper for market regime detection.
 
@@ -143,11 +173,19 @@ class RegimeDetector:
         n_restarts : int
             Number of random restarts.  The run with the highest
             log-likelihood is kept.  Helps avoid local optima that
-            collapse regimes.
+            collapse regimes.  A restart that ends in a covariance that is
+            not positive-definite is skipped.
 
         Returns
         -------
         self
+
+        Raises
+        ------
+        ValueError
+            If the covariance type is "full" or "tied" and a column is constant
+            or a linear combination of others, or if every restart ends in a
+            covariance that is not positive-definite.
         """
         # Standardize features to improve numerical conditioning
         self._scaler = StandardScaler()
@@ -159,8 +197,22 @@ class RegimeDetector:
             raw = raw.reshape(-1, 1)
         arr = self._scaler.fit_transform(raw)
 
+        if self.covariance_type in ("full", "tied"):
+            if isinstance(X, pd.DataFrame):
+                names = [str(c) for c in X.columns]
+            else:
+                names = [f"column {j}" for j in range(arr.shape[1])]
+            dependent = _describe_dependent_columns(arr, names)
+            if dependent:
+                raise ValueError(
+                    f'covariance_type "{self.covariance_type}" needs linearly independent '
+                    f"columns. Constant or combinations of others: {'; '.join(dependent)}. "
+                    'Drop them, or use covariance_type "diag".'
+                )
+
         best_model = None
         best_score = -np.inf
+        covariance_error = None
 
         for restart in range(n_restarts):
             seed = self.random_state + restart
@@ -170,14 +222,26 @@ class RegimeDetector:
                 n_iter=self.n_iter,
                 random_state=seed,
             )
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                model.fit(arr)
-            score = model.score(arr)
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    model.fit(arr)
+                score = model.score(arr)
+            except ValueError as error:
+                if "positive-definite" not in str(error):
+                    raise
+                covariance_error = error
+                continue
             if score > best_score:
                 best_score = score
                 best_model = model
 
+        if best_model is None and covariance_error is not None:
+            raise ValueError(
+                f"All {n_restarts} restarts ended in a covariance that is not "
+                "positive-definite. Use fewer states or columns, or covariance_type "
+                '"diag".'
+            ) from covariance_error
         self.model = best_model
 
         # Regularize covariance matrices to ensure positive-definiteness

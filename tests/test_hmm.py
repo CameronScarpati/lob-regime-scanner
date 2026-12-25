@@ -1,7 +1,9 @@
 """Tests for HMM regime detection model and backtest."""
 
 import numpy as np
+import pandas as pd
 import pytest
+from hmmlearn.hmm import GaussianHMM
 
 from src.backtest import BacktestResult, run_backtest
 from src.hmm_model import (
@@ -596,3 +598,84 @@ def test_a_fit_that_meets_the_tolerance_on_its_last_iteration_has_converged():
     assert limited.converged
     assert not one_short.diagnostics.converged
     assert not RegimeDetector(covariance_type="diag", n_iter=1).fit(features).diagnostics.converged
+
+
+@pytest.mark.parametrize("covariance_type", ["full", "tied"])
+def test_dependent_columns_are_refused_by_name(covariance_type):
+    X, _ = _make_regime_data()
+    features = pd.DataFrame(X, columns=["a", "b", "c"])
+    features["copy"] = 2 * features["b"] + 1  # the same column once scaled
+    features["total"] = features["a"] + features["c"]
+    features["flat"] = 4.0
+
+    with pytest.raises(ValueError) as error:
+        RegimeDetector(covariance_type=covariance_type).fit(features)
+
+    message = str(error.value)
+    for part in ("copy (from b)", "total (from a, c)", "flat (constant)", '"diag"'):
+        assert part in message
+    assert "b (from" not in message
+
+
+def test_dependent_columns_of_an_array_are_named_by_position():
+    X, _ = _make_regime_data()
+
+    with pytest.raises(ValueError, match=r"column 3 \(from column 1\)"):
+        RegimeDetector(covariance_type="full").fit(np.column_stack([X, X[:, 1]]))
+
+
+@pytest.mark.parametrize("covariance_type", ["diag", "spherical"])
+def test_dependent_columns_are_allowed_without_covariances_between_them(covariance_type):
+    X, _ = _make_regime_data()
+
+    detector = RegimeDetector(covariance_type=covariance_type).fit(np.column_stack([X, X[:, 1]]))
+
+    assert detector.is_fitted
+
+
+def test_strongly_correlated_columns_are_still_fitted():
+    X, _ = _make_regime_data()
+    close = X[:, 1] + np.random.default_rng(0).normal(0, 1e-3, len(X))
+
+    assert RegimeDetector(covariance_type="full").fit(np.column_stack([X, close])).is_fitted
+
+
+def _fail_for_seeds(monkeypatch, seeds, message="'covars' must be symmetric, positive-definite"):
+    """Make the EM fit of the given seeds end in an error."""
+    fit = GaussianHMM.fit
+
+    def failing_fit(self, X, lengths=None):
+        if self.random_state in seeds:
+            raise ValueError(message)
+        return fit(self, X, lengths)
+
+    monkeypatch.setattr(GaussianHMM, "fit", failing_fit)
+
+
+def test_a_restart_with_a_singular_covariance_is_skipped(monkeypatch):
+    X, _ = _make_regime_data()
+    expected = RegimeDetector(random_state=43).fit(X, n_restarts=1)
+    _fail_for_seeds(monkeypatch, {42, 44})
+
+    detector = RegimeDetector(random_state=42).fit(X, n_restarts=3)
+
+    assert detector.diagnostics == expected.diagnostics
+
+
+def test_a_fit_raises_when_every_restart_ends_in_a_singular_covariance(monkeypatch):
+    X, _ = _make_regime_data()
+    _fail_for_seeds(monkeypatch, {42, 43})
+    detector = RegimeDetector(random_state=42)
+
+    with pytest.raises(ValueError, match="All 2 restarts"):
+        detector.fit(X, n_restarts=2)
+
+    assert not detector.is_fitted
+
+
+def test_another_error_in_a_restart_is_not_hidden(monkeypatch):
+    X, _ = _make_regime_data()
+    _fail_for_seeds(monkeypatch, {42}, message="something else")
+
+    with pytest.raises(ValueError, match="something else"):
+        RegimeDetector(random_state=42).fit(X, n_restarts=2)
