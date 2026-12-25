@@ -293,7 +293,8 @@ def resample_snapshots(
         interval_us: Resampling interval in microseconds.
             1_000_000 = 1 second, 100_000 = 100ms.
         method: Resampling method. 'ffill' carries forward the last
-            known state; 'nearest' picks the closest snapshot.
+            known state; 'nearest' picks the closest snapshot, which can lie
+            after the grid point.
 
     Returns:
         DataFrame resampled at uniform intervals.
@@ -317,9 +318,11 @@ def resample_snapshots(
         result["timestamp"] = grid[: len(result)]
         result = result.reset_index(drop=True)
     else:
-        # Nearest snapshot
-        idx = np.searchsorted(df["timestamp"].values, grid, side="left")
-        idx = np.clip(idx, 0, len(df) - 1)
+        # Closest snapshot in time; the earlier one when both are equally far
+        times = df["timestamp"].values
+        after = np.clip(np.searchsorted(times, grid, side="left"), 0, len(df) - 1)
+        before = np.clip(after - 1, 0, None)
+        idx = np.where(grid - times[before] <= times[after] - grid, before, after)
         result = df.iloc[idx].copy()
         result["timestamp"] = grid[: len(result)]
         result = result.reset_index(drop=True)

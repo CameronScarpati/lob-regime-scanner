@@ -340,3 +340,43 @@ def test_delta_after_the_snapshot_is_applied():
 
 def test_delta_with_the_timestamp_of_the_snapshot_is_applied():
     assert _bid_qty_after_delta(1000) == 9.0
+
+
+# ---------------------------------------------------------------------------
+# Resampling to the closest snapshot
+# ---------------------------------------------------------------------------
+
+STEP_US = 1_000_000
+
+
+def _resample(timestamps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Distance from each grid point to the snapshot it was given, and to the closest one."""
+    frame = pd.DataFrame({"timestamp": timestamps, "mid_price": timestamps.astype(float)})
+    resampled = resample_snapshots(frame, STEP_US, "nearest")
+    grid = resampled["timestamp"].to_numpy()
+    given = np.abs(resampled["mid_price"].to_numpy() - grid)
+    closest = np.abs(timestamps[:, None] - grid[None, :]).min(axis=0)
+    return given, closest
+
+
+def test_snapshots_on_the_grid_are_returned_as_they_are():
+    given, closest = _resample(np.arange(60) * STEP_US)
+
+    assert len(given) == 60
+    np.testing.assert_array_equal(given, closest)
+
+
+def test_every_grid_point_takes_the_closest_snapshot():
+    timestamps = np.sort(np.random.default_rng(0).integers(0, 60 * STEP_US, 80))
+
+    given, closest = _resample(timestamps)
+
+    np.testing.assert_array_equal(given, closest)
+
+
+def test_the_earlier_snapshot_is_taken_when_two_are_equally_close():
+    frame = pd.DataFrame({"timestamp": [0, 500_000, 1_500_000], "mid_price": [1.0, 2.0, 3.0]})
+
+    resampled = resample_snapshots(frame, STEP_US, "nearest")
+
+    assert resampled["mid_price"].tolist() == [1.0, 2.0]
