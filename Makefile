@@ -19,11 +19,11 @@ test:
 	$(VENV)/bin/pytest tests/ -v
 
 lint:
-	$(VENV)/bin/ruff check src/ dashboard/ data/ tests/ benchmarks/
+	$(VENV)/bin/ruff check src/ dashboard/ data/ tests/ benchmarks/ scripts/
 
 format:
-	$(VENV)/bin/ruff format src/ dashboard/ data/ tests/ benchmarks/
-	$(VENV)/bin/ruff check --fix src/ dashboard/ data/ tests/ benchmarks/
+	$(VENV)/bin/ruff format src/ dashboard/ data/ tests/ benchmarks/ scripts/
+	$(VENV)/bin/ruff check --fix src/ dashboard/ data/ tests/ benchmarks/ scripts/
 
 bench:
 	$(PYTHON) benchmarks/bench_lob_engine.py

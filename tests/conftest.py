@@ -1,4 +1,4 @@
-"""Shared inputs for the tests in this directory: generated snapshot rows and a private data folder."""
+"""Shared inputs for the tests: generated snapshot rows and a private data folder."""
 
 from collections.abc import Callable
 from pathlib import Path

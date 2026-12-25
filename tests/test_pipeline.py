@@ -85,7 +85,7 @@ def result():
     mp.setattr(pipeline_mod, "_find_data_files", lambda *a, **k: pipeline_mod.DATA_DIR)
     mp.setattr(pipeline_mod, "load_snapshots_directory", lambda *a, **k: df.copy(deep=True))
     try:
-        yield run_pipeline(symbol="BTCUSDT", sample_interval_us=1_000_000)
+        return run_pipeline(symbol="BTCUSDT", sample_interval_us=1_000_000)
     finally:
         mp.undo()
 
@@ -190,3 +190,43 @@ class TestAnnualization:
         """5 s snapshots loaded with a 1 s sampling setting are still 5 s bars."""
         (seen,) = self._bars_per_year(monkeypatch, bar_seconds, sample_interval_us=1_000_000)
         assert seen == pytest.approx(365 * 24 * 3600 / bar_seconds)
+
+
+# Statistics that depend on the time between bars
+
+BAR_SECONDS = 5
+SECONDS_PER_YEAR = 365.0 * 24 * 3600
+
+
+@pytest.fixture
+def run_at(raw_dir, write_rows, generated_rows, alternating_regimes):
+    """Run the pipeline on the same 300 bars with a chosen minimum spacing."""
+    write_rows(raw_dir, generated_rows.head(300))
+    return lambda interval_us: run_pipeline("BTCUSDT", sample_interval_us=interval_us)
+
+
+def test_sharpe_uses_the_bar_spacing_when_it_equals_the_sample_interval(run_at):
+    result = run_at(BAR_SECONDS * 1_000_000)
+    stats = result["backtest_stats"]
+    split = stats["split_index"]
+    pnl = np.diff(result["cumulative_pnl"][split - 1 :])
+
+    expected = pnl.mean() / pnl.std() * np.sqrt(SECONDS_PER_YEAR / BAR_SECONDS)
+
+    assert stats["n_trades"] > 0
+    assert stats["sharpe_ratio"] == pytest.approx(expected, abs=0.01)
+
+
+def test_a_smaller_sample_interval_keeps_the_same_bars_and_pnl(run_at):
+    fine, exact = run_at(1_000_000), run_at(BAR_SECONDS * 1_000_000)
+
+    assert fine["snapshots"]["timestamp"].equals(exact["snapshots"]["timestamp"])
+    np.testing.assert_allclose(fine["cumulative_pnl"], exact["cumulative_pnl"])
+
+
+def test_same_bars_give_the_same_sharpe_at_any_sample_interval(run_at):
+    fine, exact = run_at(1_000_000), run_at(BAR_SECONDS * 1_000_000)
+
+    assert fine["backtest_stats"]["sharpe_ratio"] == pytest.approx(
+        exact["backtest_stats"]["sharpe_ratio"]
+    )

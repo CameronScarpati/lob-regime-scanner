@@ -4,6 +4,7 @@ import numpy as np
 import plotly.graph_objects as go
 import pytest
 
+from dashboard import app as app_mod
 from dashboard._constants import REGIME_COLORS, REGIME_NAMES
 from dashboard._mock_data import (
     generate_all,
@@ -359,3 +360,61 @@ class TestReactVersion:
         assert "react@19." in page
         assert "react-dom@19." in page
         assert "react@18." not in page
+
+
+# ---------------------------------------------------------------------------
+# Durations shown for bars of different spacings
+# ---------------------------------------------------------------------------
+
+
+def _components(node):
+    """Yield every component below *node* in a Dash layout."""
+    if isinstance(node, (list, tuple)):
+        for child in node:
+            yield from _components(child)
+    elif hasattr(node, "to_plotly_json"):
+        yield node
+        yield from _components(getattr(node, "children", None))
+
+
+def _shown_durations(layout) -> list[float]:
+    """The numbers printed above the "Avg <regime>" captions, in regime order."""
+    shown = {}
+    for component in _components(layout):
+        children = getattr(component, "children", None)
+        if isinstance(children, list) and len(children) == 2:
+            value, caption = (getattr(child, "children", None) for child in children)
+            if isinstance(caption, str) and caption.startswith("Avg "):
+                shown[caption.removeprefix("Avg ")] = float(value.removesuffix("s"))
+    return [shown[name] for _, name in sorted(app_mod.REGIME_NAMES.items())]
+
+
+@pytest.fixture
+def durations(raw_dir, write_rows, generated_rows, alternating_regimes, monkeypatch):
+    """Build the app on bars of a given spacing; return the shown and true durations in seconds."""
+
+    def build(bar_seconds: int) -> tuple[list[float], list[float]]:
+        rows = generated_rows.head(300).copy()
+        rows["timestamp"] = rows["timestamp"].iloc[0] + np.arange(300) * bar_seconds * 1_000_000
+        write_rows(raw_dir, rows)
+        args = app_mod.parse_args([])
+        data = app_mod.load_data(args)
+        monkeypatch.setattr(app_mod, "load_data", lambda _args: data)
+        shown = _shown_durations(app_mod.create_app(args).layout)
+        bars = app_mod._compute_regime_durations(data["hmm"]["states"])
+        return shown, [bars[regime] * bar_seconds for regime in range(3)]
+
+    return build
+
+
+def test_regime_durations_are_in_seconds_for_one_second_bars(durations):
+    shown, true_seconds = durations(1)
+
+    assert max(true_seconds) > 0
+    assert shown == pytest.approx(true_seconds, abs=0.5)
+
+
+def test_regime_durations_are_in_seconds_for_five_second_bars(durations):
+    shown, true_seconds = durations(5)
+
+    assert shown == pytest.approx(true_seconds, abs=0.5)
