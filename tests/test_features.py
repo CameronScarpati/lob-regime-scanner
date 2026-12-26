@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import features
 from src.features import (
     AUTOCORR_LAGS,
     HMM_FEATURE_COLS,
@@ -609,8 +610,8 @@ def _bars() -> pd.DataFrame:
 
 
 def _model_input(bars: pd.DataFrame) -> pd.DataFrame:
-    features = build_feature_matrix(bars, standardize=False, vpin_bucket_volume=200.0)
-    return features[HMM_FEATURE_COLS]
+    matrix = build_feature_matrix(bars, standardize=False, vpin_bucket_volume=200.0)
+    return matrix[HMM_FEATURE_COLS]
 
 
 @pytest.mark.parametrize("cut", [20, 50, 120])
@@ -651,3 +652,176 @@ def test_no_feature_row_depends_on_later_bars(n_known):
     )
 
     pd.testing.assert_frame_equal(after.head(n_known), before.head(n_known))
+
+
+# ---------------------------------------------------------------------------
+# Features worked out by hand
+# ---------------------------------------------------------------------------
+
+
+def _trades(n: int = 200, slope: float = 0.01) -> pd.DataFrame:
+    """Trades that each move the mid price by *slope* times their signed root volume."""
+    rng = np.random.default_rng(1)
+    signs = rng.choice([1.0, -1.0], n)
+    volumes = rng.uniform(1, 100, n)
+    return pd.DataFrame(
+        {
+            "mid_price": 100.0 + np.cumsum(slope * signs * np.sqrt(volumes)),
+            "last_trade_side": np.where(signs > 0, "buy", "sell"),
+            "last_trade_qty": volumes,
+        }
+    )
+
+
+def test_kyles_lambda_is_the_price_change_per_root_volume():
+    slopes = compute_kyles_lambda(_trades(), window=50)
+
+    np.testing.assert_allclose(slopes.iloc[60:], 0.01)
+
+
+def test_kyles_lambda_ignores_rows_without_a_price_change():
+    trades = _trades(400)
+    trades.loc[np.random.default_rng(2).random(400) < 0.1, "mid_price"] = np.nan
+
+    slopes = compute_kyles_lambda(trades, window=100)
+
+    np.testing.assert_allclose(slopes.iloc[101:], 0.01)
+
+
+def test_kyles_lambda_keeps_the_volume_of_the_first_row():
+    trades = pd.DataFrame(
+        {
+            "mid_price": [10.0, 11.0, 10.0, 12.0],
+            "last_trade_side": ["buy", "buy", "sell", "buy"],
+            "last_trade_qty": [4.0, 1.0, 1.0, 4.0],
+        }
+    )
+
+    # x = 2, 1, -1, 2 and y = -, 1, -1, 2: (2 - 1 * 2/3) / (2.5 - 1)
+    assert compute_kyles_lambda(trades, window=4).iloc[-1] == pytest.approx(8 / 9)
+
+
+def test_cancellation_ratio_is_the_lost_volume_over_the_resting_volume():
+    df = pd.DataFrame(
+        0.0,
+        index=range(3),
+        columns=[f"{side}_qty_{i}" for side in ("bid", "ask") for i in range(1, N_LEVELS + 1)],
+    )
+    df["bid_qty_1"] = [50.0, 30.0, 40.0]
+    df["ask_qty_10"] = [50.0, 30.0, 40.0]
+
+    # Totals 100, 60, 80: 40 lost out of 240; the gain of 20 does not count
+    assert compute_cancellation_ratio(df).iloc[-1] == pytest.approx(40 / 240)
+
+
+def test_realized_volatility_is_the_root_of_the_squared_returns():
+    df = pd.DataFrame({"mid_price": 100.0 * np.exp([0.0, 0.05, 0.08, 0.04])})
+
+    rvol = compute_realized_volatility(df, horizons=[2])["rvol_2s"]
+
+    np.testing.assert_allclose(rvol.iloc[2:], [np.hypot(0.05, 0.03), np.hypot(0.03, 0.04)])
+
+
+def test_a_volatility_horizon_counts_rows_and_not_seconds():
+    returns = np.random.default_rng(0).normal(0, 0.001, 200)
+    df = pd.DataFrame(
+        {
+            "timestamp": np.arange(200) * 5_000_000,
+            "mid_price": 100.0 * np.exp(np.cumsum(returns)),
+        }
+    )
+
+    rvol = compute_realized_volatility(df)["rvol_60s"].iloc[-1]
+
+    assert rvol == pytest.approx(np.sqrt(np.sum(returns[-60:] ** 2)))
+
+
+def test_the_return_after_a_missing_mid_price_covers_the_whole_move():
+    df = pd.DataFrame({"mid_price": [100.0, np.nan, 101.0]})
+
+    rvol = compute_realized_volatility(df, horizons=[1])["rvol_1s"]
+
+    assert rvol.iloc[2] == pytest.approx(np.log(101 / 100))
+
+
+def test_autocorrelation_of_returns_that_change_sign_on_every_row():
+    returns = np.tile([0.01, -0.01], 20)
+    df = pd.DataFrame({"mid_price": 100.0 * np.exp(np.cumsum(returns))})
+
+    autocorr = compute_return_autocorrelation(df, lags=[1, 2], window=10)
+
+    np.testing.assert_allclose(autocorr["ret_autocorr_1"].iloc[15:], -1.0)
+    np.testing.assert_allclose(autocorr["ret_autocorr_2"].iloc[15:], 1.0)
+
+
+def test_aggression_is_the_share_of_trades_at_the_opposite_quote():
+    """Five trades among rows without one: three at the quote, two inside the spread."""
+    df = pd.DataFrame({"bid_price_1": 99.0, "ask_price_1": 101.0}, index=range(8))
+    df["last_trade_price"] = [np.nan, 101.0, np.nan, 99.0, 100.0, 100.0, 102.0, np.nan]
+    df["last_trade_side"] = ["", "buy", "", "sell", "buy", "sell", "buy", ""]
+
+    assert compute_trade_flow_aggression(df).iloc[-1] == pytest.approx(0.6)
+
+
+def test_vpin_is_high_for_one_way_flow_and_low_for_balanced_flow():
+    n = 400
+    steps = np.random.default_rng(0).uniform(0.5, 1.5, n)
+    signs = np.tile([1.0, -1.0], n // 2)
+    one_way, balanced = (
+        compute_vpin(
+            pd.DataFrame(
+                {
+                    "mid_price": 1000.0 + np.cumsum(moves),
+                    "bid_qty_1": 1000.0,
+                    "ask_qty_1": 1000.0,
+                }
+            ),
+            bucket_volume=20_000.0,
+        ).iloc[-1]
+        for moves in (steps, steps * signs)
+    )
+
+    assert one_way > 0.6
+    assert balanced < 0.2
+
+
+def test_ofi_velocity_is_the_change_of_the_ofi():
+    df = pd.DataFrame({"bid_qty_1": [10.0, 14.0, 13.0], "ask_qty_1": [10.0, 10.0, 10.0]})
+
+    # OFI 4, then -1
+    assert compute_ofi(df, depths=[1])["ofi_1_velocity"].iloc[2] == pytest.approx(-5.0)
+
+
+# ---------------------------------------------------------------------------
+# Windows, errors and empty input
+# ---------------------------------------------------------------------------
+
+OFI_ZSCORES = [f"{name}_{d}_zscore" for name in ("ofi", "ofi_cks") for d in OFI_DEPTHS]
+
+
+def test_the_window_reaches_the_order_flow_z_scores(snapshot_df: pd.DataFrame) -> None:
+    default, wide, short = (
+        build_feature_matrix(snapshot_df, include_vpin=False, **options)[OFI_ZSCORES]
+        for options in ({}, {"zscore_window": 300}, {"zscore_window": 50})
+    )
+
+    pd.testing.assert_frame_equal(default, wide)
+    for name in OFI_ZSCORES:
+        assert not np.allclose(short[name], wide[name])
+    raw = compute_ofi_cks(snapshot_df)["ofi_cks_1"]
+    last = (raw.iloc[-1] - raw.iloc[-50:].mean()) / raw.iloc[-50:].std()
+    assert short["ofi_cks_1_zscore"].iloc[-1] == pytest.approx(last)
+
+
+def test_an_error_in_vpin_reaches_the_caller(monkeypatch, small_df: pd.DataFrame) -> None:
+    def fail(*args, **kwargs):
+        raise RuntimeError("no VPIN")
+
+    monkeypatch.setattr(features, "compute_vpin", fail)
+
+    with pytest.raises(RuntimeError, match="no VPIN"):
+        build_feature_matrix(small_df)
+
+
+def test_order_flow_of_no_rows_is_empty(snapshot_df: pd.DataFrame) -> None:
+    assert compute_ofi_cks(snapshot_df.head(0)).empty

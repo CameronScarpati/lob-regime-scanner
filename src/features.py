@@ -49,7 +49,11 @@ def _rolling_zscore(series: pd.Series, window: int = ZSCORE_WINDOW) -> pd.Series
 # ---------------------------------------------------------------------------
 
 
-def compute_ofi(df: pd.DataFrame, depths: list[int] | None = None) -> pd.DataFrame:
+def compute_ofi(
+    df: pd.DataFrame,
+    depths: list[int] | None = None,
+    window: int = ZSCORE_WINDOW,
+) -> pd.DataFrame:
     """Compute OFI at multiple depths with z-score normalisation and velocity.
 
     OFI_t = Σ_{i=1}^{depth} [ΔV^{bid}_{t,i} − ΔV^{ask}_{t,i}]
@@ -58,6 +62,7 @@ def compute_ofi(df: pd.DataFrame, depths: list[int] | None = None) -> pd.DataFra
     ----------
     df : DataFrame with columns bid_qty_1..N, ask_qty_1..N.
     depths : list of depth levels (default [1, 5, 10]).
+    window : rows in the rolling window of the z-scores.
 
     Returns
     -------
@@ -80,13 +85,17 @@ def compute_ofi(df: pd.DataFrame, depths: list[int] | None = None) -> pd.DataFra
 
         ofi = delta_bid - delta_ask
         result[f"ofi_{d}"] = ofi
-        result[f"ofi_{d}_zscore"] = _rolling_zscore(ofi)
+        result[f"ofi_{d}_zscore"] = _rolling_zscore(ofi, window)
         result[f"ofi_{d}_velocity"] = ofi.diff()
 
     return result
 
 
-def compute_ofi_cks(df: pd.DataFrame, depths: list[int] | None = None) -> pd.DataFrame:
+def compute_ofi_cks(
+    df: pd.DataFrame,
+    depths: list[int] | None = None,
+    window: int = ZSCORE_WINDOW,
+) -> pd.DataFrame:
     """Canonical Cont-Kukanov-Stoikov order flow imbalance.
 
     Unlike the simple proxy in :func:`compute_ofi` (change in total resting
@@ -112,6 +121,7 @@ def compute_ofi_cks(df: pd.DataFrame, depths: list[int] | None = None) -> pd.Dat
     df : DataFrame with columns bid_price_i, bid_qty_i, ask_price_i,
         ask_qty_i for i in 1..max(depths).
     depths : list of depth levels (default [1, 5, 10]).
+    window : rows in the rolling window of the z-scores.
 
     Returns
     -------
@@ -141,7 +151,7 @@ def compute_ofi_cks(df: pd.DataFrame, depths: list[int] | None = None) -> pd.Dat
             e_bid = np.where(bp >= bp_prev, bq, 0.0) - np.where(bp <= bp_prev, bq_prev, 0.0)
             e_ask = np.where(ap <= ap_prev, aq, 0.0) - np.where(ap >= ap_prev, aq_prev, 0.0)
         contrib = e_bid - e_ask
-        contrib[0] = np.nan  # no previous book state at the first row
+        contrib[:1] = np.nan  # no previous book state at the first row
         level_ofi[i] = contrib
 
     result = pd.DataFrame(index=df.index)
@@ -149,7 +159,7 @@ def compute_ofi_cks(df: pd.DataFrame, depths: list[int] | None = None) -> pd.Dat
         total = np.sum([level_ofi[i] for i in range(1, d + 1)], axis=0)
         ofi = pd.Series(total, index=df.index)
         result[f"ofi_cks_{d}"] = ofi
-        result[f"ofi_cks_{d}_zscore"] = _rolling_zscore(ofi)
+        result[f"ofi_cks_{d}_zscore"] = _rolling_zscore(ofi, window)
 
     return result
 
@@ -351,8 +361,11 @@ def compute_kyles_lambda(
 
     signed_sqrt_vol = sign * np.sqrt(vol.abs() if hasattr(vol, "abs") else np.abs(vol))
 
-    # Rolling OLS slope: cov(x, y) / var(x)
-    x = signed_sqrt_vol
+    # Rolling OLS slope: cov(x, y) / var(x), over the rows with a price change.
+    # The first row has none by construction and stays in the means of x.
+    no_change = delta_p.isna()
+    no_change.iloc[:1] = False
+    x = signed_sqrt_vol.mask(no_change)
     y = delta_p
 
     xy_mean = (x * y).rolling(window, min_periods=max(window // 2, 2)).mean()
@@ -368,14 +381,15 @@ def compute_kyles_lambda(
 
 
 def compute_trade_flow_aggression(df: pd.DataFrame) -> pd.Series:
-    """Fraction of trades at or beyond the opposite quote (rolling 5-min).
+    """Fraction of trades at or beyond the opposite quote (rolling 300 rows).
 
     A trade is aggressive if a buy occurs at or above ask_1 (or a sell
-    at or below bid_1). This needs last_trade_price and last_trade_side.
-    Without trade prices the result is all NaN, and book snapshot data
-    carry no trades, so in the default pipeline this column is NaN and
-    :func:`build_feature_matrix` fills it with 0.0: it is a constant-zero
-    placeholder there, not a proxy computed from snapshots.
+    at or below bid_1). Rows without a trade do not count. This needs
+    last_trade_price and last_trade_side. Without trade prices the result is
+    all NaN, and book snapshot data carry no trades, so in the default
+    pipeline this column is NaN and :func:`build_feature_matrix` fills it with
+    0.0: it is a constant-zero placeholder there, not a proxy computed from
+    snapshots.
     """
     if "last_trade_price" not in df.columns or df["last_trade_price"].isna().all():
         return pd.Series(np.nan, index=df.index, name="trade_aggression")
@@ -383,7 +397,7 @@ def compute_trade_flow_aggression(df: pd.DataFrame) -> pd.Series:
     price = df["last_trade_price"]
     side = df.get("last_trade_side", pd.Series("", index=df.index))
 
-    is_aggressive = pd.Series(0.0, index=df.index)
+    is_aggressive = pd.Series(np.nan, index=df.index)
     buy_mask = side == "buy"
     sell_mask = side == "sell"
     is_aggressive.loc[buy_mask] = (price[buy_mask] >= df.loc[buy_mask, "ask_price_1"]).astype(float)
@@ -415,10 +429,16 @@ def compute_realized_volatility(
     df: pd.DataFrame,
     horizons: list[int] | None = None,
 ) -> pd.DataFrame:
-    """√(Σ r²_i) at multiple horizons (in rows, assuming 1-second bars)."""
+    """√(Σ r²_i) of one-row log returns at multiple horizons.
+
+    A horizon counts rows, whatever the time between them: ``rvol_60s`` covers
+    60 rows, which are 60 seconds only on 1-second bars. A row without a mid
+    price keeps the last one, so the next price carries the whole move.
+    """
     if horizons is None:
         horizons = RVOL_HORIZONS
-    log_ret = np.log(df["mid_price"] / df["mid_price"].shift(1))
+    mid = df["mid_price"].ffill()
+    log_ret = np.log(mid / mid.shift(1))
     result = pd.DataFrame(index=df.index)
     for h in horizons:
         r2_sum = (log_ret**2).rolling(h, min_periods=1).sum()
@@ -431,7 +451,7 @@ def compute_return_autocorrelation(
     lags: list[int] | None = None,
     window: int = ZSCORE_WINDOW,
 ) -> pd.DataFrame:
-    """Rolling autocorrelation of 1-second log returns at lags 1..10."""
+    """Rolling autocorrelation of one-row log returns at lags 1..10."""
     if lags is None:
         lags = AUTOCORR_LAGS
     log_ret = np.log(df["mid_price"] / df["mid_price"].shift(1))
@@ -463,7 +483,8 @@ def build_feature_matrix(
     ----------
     df : Snapshot DataFrame from book_reconstructor
          (columns: timestamp, mid_price, spread, bid/ask_price/qty_1..10).
-    zscore_window : rolling window for z-score standardisation.
+    zscore_window : rows in the rolling window of the z-scores, of Kyle's
+        lambda and of the return autocorrelations.
     include_vpin : if True, compute VPIN (can be slow on large data).
     standardize : if True, apply rolling z-score to all features.  Set to
         False when the consumer (e.g. HMM) applies its own standardisation;
@@ -514,19 +535,15 @@ def build_feature_matrix(
     parts: list[pd.DataFrame | pd.Series] = []
 
     # OFI (multi-depth, already z-scored internally)
-    ofi = compute_ofi(df)
+    ofi = compute_ofi(df, window=zscore_window)
     parts.append(ofi)
 
     # Canonical Cont-Kukanov-Stoikov OFI (price-conditioned per level)
-    parts.append(compute_ofi_cks(df))
+    parts.append(compute_ofi_cks(df, window=zscore_window))
 
     # VPIN
     if include_vpin:
-        try:
-            vpin = compute_vpin(df, bucket_volume=vpin_bucket_volume)
-            parts.append(vpin)
-        except Exception:
-            logger.warning("VPIN computation failed; skipping", exc_info=True)
+        parts.append(compute_vpin(df, bucket_volume=vpin_bucket_volume))
 
     # Book imbalance
     parts.append(compute_book_imbalance(df))
