@@ -296,3 +296,48 @@ class TestBatchReconstructDirect:
 
         assert list(result["timestamp"]) == [1.0, 2.0, 3.0]
         assert list(result["bid_price_1"]) == [100.0, 200.0, 300.0]
+
+    @staticmethod
+    def _events() -> list[np.ndarray]:
+        """Three snapshots of one bid and one ask: times, types, sides, prices, sizes, ids."""
+        times = np.repeat(np.array([1, 2, 3], dtype=np.int64), 2)
+        sides = np.tile(np.array([0, 1], dtype=np.int32), 3)
+        prices = np.array([100.0, 101.0, 200.0, 201.0, 300.0, 301.0])
+        return [times, np.zeros(6, dtype=np.int32), sides, prices, np.arange(1.0, 7.0), times]
+
+    def test_a_column_of_a_two_dimensional_array_equals_its_copy(self):
+        events = self._events()
+        expected = batch_reconstruct(*events, 1)
+
+        columns = [np.column_stack([array, array * 0 - 1])[:, 0] for array in events]
+        result = batch_reconstruct(*columns, 1)
+
+        assert expected["bid_price_1"].tolist() == [100.0, 200.0, 300.0]
+        for name, values in expected.items():
+            np.testing.assert_array_equal(result[name], values)
+
+    @pytest.mark.parametrize("short", range(6))
+    def test_arrays_of_different_lengths_are_refused(self, short):
+        events = self._events()
+        events[short] = events[short][:-1]
+
+        with pytest.raises(ValueError, match="The event arrays differ in length"):
+            batch_reconstruct(*events, 1)
+
+    @pytest.mark.parametrize("position", [1, 2])
+    @pytest.mark.parametrize("value", [-1, 2])
+    def test_an_unknown_type_or_side_number_is_refused(self, position, value):
+        events = self._events()
+        events[position][3] = value
+
+        with pytest.raises(ValueError, match=f"got {value}"):
+            batch_reconstruct(*events, 1)
+
+
+@pytest.mark.parametrize(("column", "value"), [("type", "trade"), ("side", "BID"), ("side", None)])
+def test_an_unknown_event_type_or_side_is_refused(column, value):
+    events = _make_events(snapshot_bids=[(50.0, 1.0)], delta_updates=[(1, "ask", 51.0, 1.0)])
+    events.loc[1, column] = value
+
+    with pytest.raises(ValueError, match=f"The events hold the {column} "):
+        reconstruct(events, 1, use_cpp=True)

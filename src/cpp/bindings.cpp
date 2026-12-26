@@ -10,31 +10,28 @@
 
 namespace py = pybind11;
 
+// An event column as one contiguous block. A strided input, such as a column of
+// a two-dimensional array, is copied.
+template <typename T>
+using EventArray = py::array_t<T, py::array::c_style | py::array::forcecast>;
+
 // Wrapper that accepts numpy arrays and returns a dict of numpy arrays
 // ready for pd.DataFrame construction.
-static py::dict py_batch_reconstruct(py::array_t<int64_t> timestamps,
-                                     py::array_t<int32_t> types,
-                                     py::array_t<int32_t> sides,
-                                     py::array_t<double> prices,
-                                     py::array_t<double> qtys,
-                                     py::array_t<int64_t> update_ids,
+static py::dict py_batch_reconstruct(EventArray<int64_t> timestamps,
+                                     EventArray<int32_t> types,
+                                     EventArray<int32_t> sides,
+                                     EventArray<double> prices,
+                                     EventArray<double> qtys,
+                                     EventArray<int64_t> update_ids,
                                      int n_levels) {
-    auto ts_buf = timestamps.request();
-    auto ty_buf = types.request();
-    auto si_buf = sides.request();
-    auto pr_buf = prices.request();
-    auto qt_buf = qtys.request();
-    auto ui_buf = update_ids.request();
-
-    int64_t n = ts_buf.shape[0];
+    int64_t n = timestamps.size();
+    if (types.size() != n || sides.size() != n || prices.size() != n ||
+        qtys.size() != n || update_ids.size() != n)
+        throw py::value_error("The event arrays differ in length.");
 
     auto [col_names, data] = LOBEngine::batch_reconstruct(
-        static_cast<const int64_t*>(ts_buf.ptr),
-        static_cast<const int*>(ty_buf.ptr),
-        static_cast<const int*>(si_buf.ptr),
-        static_cast<const double*>(pr_buf.ptr),
-        static_cast<const double*>(qt_buf.ptr),
-        static_cast<const int64_t*>(ui_buf.ptr), n, n_levels);
+        timestamps.data(), types.data(), sides.data(), prices.data(),
+        qtys.data(), update_ids.data(), n, n_levels);
 
     int n_cols = static_cast<int>(col_names.size());
     int64_t n_rows = (n_cols > 0) ? static_cast<int64_t>(data.size()) / n_cols : 0;

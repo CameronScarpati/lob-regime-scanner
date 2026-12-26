@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.book_reconstructor import (
     OrderBook,
@@ -380,3 +381,21 @@ def test_the_earlier_snapshot_is_taken_when_two_are_equally_close():
     resampled = resample_snapshots(frame, STEP_US, "nearest")
 
     assert resampled["mid_price"].tolist() == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("method", ["ffill", "nearest"])
+def test_snapshots_on_the_grid_keep_their_own_values(method):
+    frame = pd.DataFrame({"timestamp": [0, STEP_US, 2 * STEP_US], "mid_price": [10.0, 30.0, 20.0]})
+
+    resampled = resample_snapshots(frame, STEP_US, method)
+
+    pd.testing.assert_frame_equal(resampled, frame)
+
+
+@pytest.mark.parametrize(("column", "value"), [("type", "trade"), ("side", "BID"), ("side", None)])
+def test_an_unknown_event_type_or_side_is_refused(column, value):
+    events = _make_events(snapshot_bids=[(50.0, 1.0)], delta_updates=[(1, "ask", 51.0, 1.0)])
+    events.loc[1, column] = value
+
+    with pytest.raises(ValueError, match=f"The events hold the {column} "):
+        reconstruct(events, 1, use_cpp=False)

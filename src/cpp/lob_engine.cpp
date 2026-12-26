@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <unordered_map>
 
 // ---------------------------------------------------------------------------
@@ -138,6 +139,8 @@ void LOBEngine::snapshot_dict(int64_t timestamp_us, int n_levels,
 //
 //   types:  0 = snapshot, 1 = delta
 //   sides:  0 = bid, 1 = ask
+//
+// Any other value throws std::invalid_argument, a ValueError in Python.
 // ---------------------------------------------------------------------------
 
 std::pair<std::vector<std::string>, std::vector<double>>
@@ -145,6 +148,17 @@ LOBEngine::batch_reconstruct(const int64_t* timestamps, const int* types,
                              const int* sides, const double* prices,
                              const double* qtys, const int64_t* update_ids,
                              int64_t n_events, int n_levels) {
+    for (int64_t i = 0; i < n_events; ++i) {
+        if (types[i] != 0 && types[i] != 1)
+            throw std::invalid_argument(
+                "An event type must be 0 (snapshot) or 1 (delta), got " +
+                std::to_string(types[i]) + ".");
+        if (sides[i] != 0 && sides[i] != 1)
+            throw std::invalid_argument(
+                "A side must be 0 (bid) or 1 (ask), got " +
+                std::to_string(sides[i]) + ".");
+    }
+
     LOBEngine book;
     int n_cols = 3 + 4 * n_levels;
 
@@ -252,7 +266,8 @@ LOBEngine::batch_reconstruct(const int64_t* timestamps, const int* types,
                 book.apply_snapshot("ask", snap_ask_levels);
         } else {
             while (event_idx < n_events && timestamps[event_idx] == ts &&
-                   types[event_idx] == 1 && update_ids[event_idx] == group_uid) {
+                   types[event_idx] == group_type &&
+                   update_ids[event_idx] == group_uid) {
                 book.update(sides[event_idx] == 0 ? "bid" : "ask",
                             prices[event_idx], qtys[event_idx]);
                 event_idx++;

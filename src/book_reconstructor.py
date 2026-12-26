@@ -257,9 +257,21 @@ def reconstruct(
 
     Returns:
         List of snapshot dicts, one per unique timestamp.
+
+    Raises:
+        ValueError: If a type is not 'snapshot' or 'delta', or a side is not
+            'bid' or 'ask'.
     """
     if events.empty:
         return []
+
+    for column, known in (("type", ("snapshot", "delta")), ("side", ("bid", "ask"))):
+        unknown = events.loc[~events[column].isin(known), column]
+        if not unknown.empty:
+            raise ValueError(
+                f"The events hold the {column} {unknown.iloc[0]!r}. "
+                f"It must be {known[0]!r} or {known[1]!r}."
+            )
 
     if use_cpp is None:
         use_cpp = _CPP_AVAILABLE
