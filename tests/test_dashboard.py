@@ -18,10 +18,13 @@ from dashboard._mock_data import (
     generate_snapshots,
     generate_transition_matrix,
 )
+from dashboard.callbacks import register_callbacks
 from dashboard.components.depth_surface import _build_depth_grid, create_depth_surface_figure
 from dashboard.components.diagnostics import create_diagnostics_figure
 from dashboard.components.heatmap import _build_volume_matrix, create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
+from dashboard.pipeline import run_pipeline
+from src.features import compute_ofi_cks
 
 # ---------------------------------------------------------------------------
 # Mock data tests
@@ -199,6 +202,27 @@ class TestRegimeProbsPanel:
         # 3 stacked area traces + 1 heatmap for transition matrix
         assert len(fig.data) == 4
 
+    def test_each_band_is_the_probability_of_its_regime(self, data):
+        probs = data["hmm"]["state_probs"]
+        fig = create_regime_probs_figure(
+            data["features"]["timestamp"].values, probs, data["hmm"]["transition_matrix"]
+        )
+        for regime, name in REGIME_NAMES.items():
+            (band,) = [trace for trace in fig.data if trace.name == name]
+            np.testing.assert_array_equal(band.y, probs[:, regime])
+
+    def test_transition_labels_keep_five_decimals(self, data):
+        matrix = np.array(
+            [[0.99962, 0.00038, 0.0], [0.00021, 0.99957, 0.00022], [0, 0.0004, 0.9996]]
+        )
+        fig = create_regime_probs_figure(
+            data["features"]["timestamp"].values, data["hmm"]["state_probs"], matrix
+        )
+        cells = fig.data[-1]
+
+        np.testing.assert_allclose(np.array(cells.text, dtype=float), matrix, atol=0.000005)
+        assert "%{z:.5f}" in cells.hovertemplate
+
 
 class TestDepthSurfacePanel:
     @pytest.fixture()
@@ -251,6 +275,27 @@ class TestDiagnosticsPanel:
         fig = create_diagnostics_figure(features, data["hmm"]["states"], data["cumulative_pnl"])
         # VPIN + OFI + Spread + PnL = 4 scatter traces
         assert len(fig.data) == 4
+
+    @staticmethod
+    def _backgrounds(n_segments: int) -> list:
+        data = generate_all(n_timestamps=2 * n_segments)
+        states = np.repeat(np.arange(n_segments) % 3, 2)
+        fig = create_diagnostics_figure(data["features"], states, data["cumulative_pnl"])
+        return [shape for shape in fig.layout.shapes if shape.type == "rect"]
+
+    def test_every_regime_segment_is_shaded_in_every_subplot(self):
+        rectangles = self._backgrounds(129)
+        axes = [rectangle.xref for rectangle in rectangles]
+        colors = [rectangle.fillcolor for rectangle in rectangles if rectangle.xref == "x3"]
+
+        assert {axis: axes.count(axis) for axis in axes} == dict.fromkeys(
+            ["x", "x2", "x3", "x4", "x5"], 129
+        )
+        assert colors == [REGIME_COLORS[segment % 3] for segment in range(129)]
+
+    def test_shading_stops_above_a_thousand_segments(self):
+        assert len(self._backgrounds(1000)) == 5000
+        assert self._backgrounds(1001) == []
 
 
 # ---------------------------------------------------------------------------
@@ -472,6 +517,108 @@ class TestReactVersion:
 
 
 # ---------------------------------------------------------------------------
+# Panels after a move of the time slider
+# ---------------------------------------------------------------------------
+
+
+def _slider_callback(data: dict):
+    """Return the function that register_callbacks hands to Dash."""
+    registered = []
+
+    class StubApp:
+        def callback(self, outputs, inputs):
+            self.outputs = [output.component_id for output in outputs]
+            return registered.append
+
+    stub = StubApp()
+    register_callbacks(stub, data)
+    (update_panels,) = registered
+    return lambda time_range: dict(zip(stub.outputs, update_panels(time_range), strict=True))
+
+
+def _traces(fig: go.Figure) -> dict:
+    return {trace.name: trace for trace in fig.data}
+
+
+def test_every_panel_shows_the_bars_the_slider_selects():
+    data = generate_all(n_timestamps=300)
+    rows = slice(100, 201)
+    snapshots, features = data["snapshots"].iloc[rows], data["features"].iloc[rows]
+    states, probs = data["hmm"]["states"][rows], data["hmm"]["state_probs"][rows]
+    times = features["timestamp"].to_numpy()
+
+    panels = _slider_callback(data)([100, 200])
+
+    heatmap = _traces(panels["heatmap-panel"])
+    np.testing.assert_array_equal(heatmap["Mid Price"].x, times)
+    np.testing.assert_array_equal(heatmap["Mid Price"].y, snapshots["mid_price"])
+    bands = _traces(panels["regime-probs-panel"])
+    for regime, name in REGIME_NAMES.items():
+        np.testing.assert_array_equal(heatmap[name].y, states == regime)
+        np.testing.assert_array_equal(bands[name].x, times)
+        np.testing.assert_array_equal(bands[name].y, probs[:, regime])
+
+    (surface,) = panels["depth-surface-panel"].data
+    _, _, volume, _ = _build_depth_grid(snapshots)
+    np.testing.assert_array_equal(surface.z, volume)
+
+    diagnostics = _traces(panels["diagnostics-panel"])
+    shown = {
+        "VPIN": features["VPIN"],
+        "OFI": features["OFI_1"],
+        "\u03bb": features["kyle_lambda"],
+        "Spread": features["spread_bps"],
+        "Cum. PnL": data["cumulative_pnl"][rows],
+    }
+    assert diagnostics.keys() == shown.keys()
+    for name, values in shown.items():
+        np.testing.assert_array_equal(diagnostics[name].x, times)
+        np.testing.assert_array_equal(diagnostics[name].y, values)
+
+
+# ---------------------------------------------------------------------------
+# Start of the held-out part
+# ---------------------------------------------------------------------------
+
+
+def _held_out_lines(fig: go.Figure) -> list[pd.Timestamp]:
+    """Times of the labelled lines in the PnL subplot of a diagnostics figure."""
+    lines = [
+        pd.Timestamp(shape.x0)
+        for shape in fig.layout.shapes
+        if shape.type == "line" and shape.xref == "x5" and shape.x0 == shape.x1
+    ]
+    labels = [note.x for note in fig.layout.annotations if note.text == "held-out part"]
+    assert [pd.Timestamp(x) for x in labels] == lines
+    return lines
+
+
+def _diagnostics_figure(layout) -> go.Figure:
+    (graph,) = [c for c in _components(layout) if getattr(c, "id", None) == "diagnostics-panel"]
+    return graph.figure
+
+
+def test_a_walk_forward_page_marks_the_start_of_the_held_out_part(monkeypatch):
+    data = generate_all(n_timestamps=300)
+    data["backtest_stats"] = {"out_of_sample": {}, "split_index": 210, "train_frac": 0.7}
+    split_time = data["features"]["timestamp"][210]
+    monkeypatch.setattr(app_mod, "load_data", lambda _args: data)
+    layout = app_mod.create_app(app_mod.parse_args([])).layout
+    move_slider = _slider_callback(data)
+
+    assert _held_out_lines(_diagnostics_figure(layout)) == [split_time]
+    assert "average regime durations over all bars" in str(layout)
+    assert _held_out_lines(move_slider([100, 250])["diagnostics-panel"]) == [split_time]
+    assert _held_out_lines(move_slider([0, 150])["diagnostics-panel"]) == []
+
+
+def test_a_demo_page_marks_no_held_out_part():
+    layout = app_mod.create_app(app_mod.parse_args(["--demo"])).layout
+
+    assert _held_out_lines(_diagnostics_figure(layout)) == []
+
+
+# ---------------------------------------------------------------------------
 # Durations shown for bars of different spacings
 # ---------------------------------------------------------------------------
 
@@ -527,6 +674,28 @@ def test_regime_durations_are_in_seconds_for_five_second_bars(durations):
     shown, true_seconds = durations(5)
 
     assert shown == pytest.approx(true_seconds, abs=0.5)
+
+
+# ---------------------------------------------------------------------------
+# Order flow shown in the diagnostics panel
+# ---------------------------------------------------------------------------
+
+
+def test_the_order_flow_panel_shows_the_depth_one_flow_it_names(
+    raw_dir, write_rows, generated_rows
+):
+    write_rows(raw_dir, generated_rows.head(300))
+    result = run_pipeline("BTCUSDT", sample_interval_us=1_000_000)
+    fig = create_diagnostics_figure(
+        result["features"], result["hmm"]["states"], result["cumulative_pnl"]
+    )
+    flow = compute_ofi_cks(result["snapshots"], depths=[1])["ofi_cks_1"]
+
+    # The first bar has no earlier book to compare with
+    np.testing.assert_allclose(_traces(fig)["OFI"].y[1:], flow[1:])
+    assert "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)" in [
+        note.text for note in fig.layout.annotations
+    ]
 
 
 # ---------------------------------------------------------------------------

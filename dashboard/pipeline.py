@@ -345,7 +345,7 @@ def run_pipeline(
     feat_out = pd.DataFrame({"timestamp": snap_out["timestamp"].values})
 
     col_map = {
-        "ofi_1": "OFI_1",
+        "ofi_cks_1": "OFI_1",  # the signal the backtest trades on
         "ofi_5": "OFI_5",
         "ofi_10": "OFI_10",
         "ofi_1_velocity": "OFI_velocity",

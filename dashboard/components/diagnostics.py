@@ -20,45 +20,59 @@ from dashboard._constants import (
 from dashboard.components.time_axis import gap_breaks
 
 
-def _add_regime_backgrounds(
-    fig: go.Figure,
+def _regime_backgrounds(
     timestamps: np.ndarray,
     regimes: np.ndarray,
-    row: int,
-    col: int = 1,
-    max_vrects: int = 100,
-) -> None:
-    """Add semi-transparent regime-colored background rectangles to a subplot."""
+    n_rows: int,
+    max_segments: int = 1000,
+) -> list[dict]:
+    """Semi-transparent regime-colored background rectangles for every subplot.
+
+    Returns one rectangle per regime segment and subplot, or none above
+    *max_segments* segments, where the browser would become slow. They are
+    plain dicts to be added in one step, because ``fig.add_vrect`` copies all
+    shapes on every call.
+    """
     if len(regimes) == 0:
-        return
+        return []
 
     changes = np.where(np.diff(regimes) != 0)[0] + 1
-    n_segments = len(changes) + 1
-
-    if n_segments > max_vrects:
-        return  # too many transitions — skip for performance
+    if len(changes) + 1 > max_segments:
+        return []
 
     starts = np.concatenate([[0], changes])
-    ends = np.concatenate([changes, [len(regimes)]])
+    ends = np.concatenate([changes, [len(regimes) - 1]])
 
-    for s, e in zip(starts, ends, strict=False):
-        regime = int(regimes[s])
-        fig.add_vrect(
+    return [
+        dict(
+            type="rect",
+            xref=f"x{axis}",
+            yref=f"y{axis} domain",
             x0=timestamps[s],
-            x1=timestamps[min(e, len(timestamps) - 1)],
-            fillcolor=REGIME_COLORS[regime],
+            x1=timestamps[e],
+            y0=0,
+            y1=1,
+            fillcolor=REGIME_COLORS[int(regimes[s])],
             opacity=0.07,
             layer="below",
-            line_width=0,
-            row=row,
-            col=col,
+            line=dict(width=0),
         )
+        for axis in ["", *range(2, n_rows + 1)]  # Plotly numbers axes from the second on
+        for s, e in zip(starts, ends, strict=True)
+    ]
+
+
+def held_out_start(features: pd.DataFrame, backtest_stats: dict) -> pd.Timestamp | None:
+    """Time of the first held-out bar, or None without a walk-forward split."""
+    split = backtest_stats.get("split_index")
+    return None if split is None else features["timestamp"].iloc[split]
 
 
 def create_diagnostics_figure(
     features: pd.DataFrame,
     regimes: np.ndarray,
     cumulative_pnl: np.ndarray,
+    held_out_from: pd.Timestamp | None = None,
 ) -> go.Figure:
     """Create the diagnostics multi-subplot panel.
 
@@ -67,6 +81,8 @@ def create_diagnostics_figure(
     features : DataFrame with feature columns (VPIN, OFI_1, spread_bps, etc.).
     regimes : 1-D array of regime labels aligned to features.
     cumulative_pnl : 1-D array of cumulative PnL values.
+    held_out_from : time of the first held-out bar, marked in the PnL subplot
+        when it lies inside the plotted range.
     """
     timestamps = features["timestamp"].values
 
@@ -76,7 +92,7 @@ def create_diagnostics_figure(
     if has_kyle:
         subplot_titles = (
             "VPIN  (Volume-Synchronised Probability of Informed Trading)",
-            "Order Flow Imbalance  (Normalised)",
+            "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)",
             "Kyle's \u03bb  (Price Impact Coefficient)",
             "Quoted Spread  (basis points)",
             "Cumulative Strategy PnL",
@@ -85,7 +101,7 @@ def create_diagnostics_figure(
     else:
         subplot_titles = (
             "VPIN  (Volume-Synchronised Probability of Informed Trading)",
-            "Order Flow Imbalance  (Normalised)",
+            "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)",
             "Quoted Spread  (basis points)",
             "Cumulative Strategy PnL",
         )
@@ -132,7 +148,6 @@ def create_diagnostics_figure(
         row=1,
         col=1,
     )
-    _add_regime_backgrounds(fig, timestamps, regimes, row=1)
 
     # --- Row 2: OFI ---
     fig.add_trace(
@@ -168,7 +183,6 @@ def create_diagnostics_figure(
                 row=2,
                 col=1,
             )
-    _add_regime_backgrounds(fig, timestamps, regimes, row=2)
 
     # Track row offset for conditional Kyle's lambda panel
     if has_kyle:
@@ -208,7 +222,6 @@ def create_diagnostics_figure(
                     row=kyle_row,
                     col=1,
                 )
-        _add_regime_backgrounds(fig, timestamps, regimes, row=kyle_row)
     else:
         spread_row = 3
         pnl_row = 4
@@ -228,7 +241,6 @@ def create_diagnostics_figure(
         row=spread_row,
         col=1,
     )
-    _add_regime_backgrounds(fig, timestamps, regimes, row=spread_row)
 
     # --- Cumulative PnL ---
     pnl_color = "#4CAF82" if cumulative_pnl[-1] >= 0 else "#EF6C6C"
@@ -255,7 +267,29 @@ def create_diagnostics_figure(
         row=pnl_row,
         col=1,
     )
-    _add_regime_backgrounds(fig, timestamps, regimes, row=pnl_row)
+    if held_out_from is not None and timestamps[0] <= held_out_from <= timestamps[-1]:
+        fig.add_vline(
+            x=held_out_from,
+            line_dash="dash",
+            line_color="#98a2ae",
+            line_width=1,
+            row=pnl_row,
+            col=1,
+        )
+        fig.add_annotation(
+            x=held_out_from,
+            y=1,
+            yref="y domain",
+            text="held-out part",
+            showarrow=False,
+            xanchor="left",
+            yanchor="top",
+            font=dict(size=10, color="#98a2ae"),
+            row=pnl_row,
+            col=1,
+        )
+
+    fig.layout.shapes += tuple(_regime_backgrounds(timestamps, regimes, n_rows))
 
     # Apply consistent axis styles
     for row_num in range(1, n_rows + 1):

@@ -23,7 +23,7 @@ from dash import Dash, _dash_renderer, dcc
 from dashboard._constants import PANEL_DESCRIPTIONS, REGIME_COLORS, REGIME_NAMES
 from dashboard.callbacks import register_callbacks
 from dashboard.components.depth_surface import create_depth_surface_figure
-from dashboard.components.diagnostics import create_diagnostics_figure
+from dashboard.components.diagnostics import create_diagnostics_figure, held_out_start
 from dashboard.components.heatmap import create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
 from data.generate_realistic import SYNTHETIC_EXCHANGE
@@ -232,7 +232,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         feat["timestamp"].values, hmm["state_probs"], hmm["transition_matrix"]
     )
     init_depth = create_depth_surface_figure(snap, hmm["states"])
-    init_diag = create_diagnostics_figure(feat, hmm["states"], pnl)
+    init_diag = create_diagnostics_figure(feat, hmm["states"], pnl, held_out_start(feat, bt_stats))
 
     # Determine data source label
     if args.demo:
@@ -285,7 +285,8 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
             "(Regime-conditional: enter on Trending in the OFI direction, "
             f"flatten on Toxic · held-out {100 - train_pct}% after a "
             f"{train_pct}% walk-forward fit · next-bar execution, net of "
-            "fees and slippage · illustrative)"
+            "fees and slippage · average regime durations over all bars · "
+            "illustrative)"
         )
         sharpe_label = "Sharpe (OOS, net)"
     else:
