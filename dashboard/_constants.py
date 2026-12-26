@@ -2,19 +2,19 @@
 
 REGIME_NAMES = {0: "Quiet", 1: "Trending", 2: "Toxic"}
 
-# Refined palette: softer, publication-friendly colours that remain
-# distinguishable on dark backgrounds and in print (colour-blind safe).
+# The regimes differ in lightness as well as in hue, so they stay apart for
+# readers who cannot tell red from green.
 REGIME_COLORS = {
-    0: "#4CAF82",  # muted sage green  (Quiet)
-    1: "#5C9CF5",  # soft cornflower   (Trending)
-    2: "#EF6C6C",  # muted coral red   (Toxic)
+    0: "#A8E6C1",  # pale mint green  (Quiet)
+    1: "#5C9CF5",  # soft cornflower  (Trending)
+    2: "#E05252",  # muted red        (Toxic)
 }
 
 # Semi-transparent fills for regime backgrounds
 REGIME_FILLS = {
-    0: "rgba(76,175,130,0.10)",
+    0: "rgba(168,230,193,0.10)",
     1: "rgba(92,156,245,0.10)",
-    2: "rgba(239,108,108,0.10)",
+    2: "rgba(224,82,82,0.10)",
 }
 
 # When the backtest closes a position (see src.backtest.run_backtest)

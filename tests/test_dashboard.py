@@ -1,10 +1,12 @@
 """Tests for the Plotly Dash dashboard components, mock data, and pipeline."""
 
 import inspect
+import itertools
 import re
 import runpy
 import shutil
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import dash_mantine_components as dmc
@@ -16,7 +18,7 @@ import pytest
 
 from dashboard import app as app_mod
 from dashboard import pipeline
-from dashboard._constants import DEMO_NOTICE, REGIME_COLORS, REGIME_NAMES
+from dashboard._constants import DEMO_NOTICE, REGIME_COLORS, REGIME_FILLS, REGIME_NAMES
 from dashboard._mock_data import (
     generate_all,
     generate_backtest_stats,
@@ -157,6 +159,8 @@ class TestHeatmapPanel:
         for regime, name in REGIME_NAMES.items():
             (strip,) = [trace for trace in fig.data if trace.name == name]
             np.testing.assert_array_equal(strip.y, states == regime)
+            assert list(strip.text) == [name if state == regime else None for state in states]
+            assert strip.hoverinfo == "text"
 
     def test_mid_price_line_is_the_mid_price(self, data):
         fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
@@ -775,6 +779,73 @@ def test_the_exit_rule_gives_the_loss_the_backtest_stops_at(monkeypatch, train_f
 
     stop_loss = inspect.signature(run_backtest).parameters["stop_loss"].default
     assert [float(loss) for loss in losses] == [stop_loss] * 2  # caption and diagnostics panel
+
+
+# ---------------------------------------------------------------------------
+# Readability
+# ---------------------------------------------------------------------------
+
+
+def _contrast(first: str, second: str) -> float:
+    """WCAG contrast ratio of two hex colors."""
+
+    def luminance(color: str) -> float:
+        channels = np.array([int(color[i : i + 2], 16) for i in (1, 3, 5)]) / 255
+        linear = np.where(
+            channels <= 0.04045, channels / 12.92, ((channels + 0.055) / 1.055) ** 2.4
+        )
+        return float(linear @ [0.2126, 0.7152, 0.0722])
+
+    dark, light = sorted([luminance(first), luminance(second)])
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.fixture(scope="module")
+def demo_app():
+    return app_mod.create_app(app_mod.parse_args(["--demo"]))
+
+
+@pytest.fixture(scope="module")
+def dark_shades(demo_app) -> list[str]:
+    """The "dark" colors of the page; Mantine paints cards in number 7."""
+    return demo_app.layout.theme["colors"]["dark"]
+
+
+def test_regime_colors_differ_in_lightness_and_stand_out_from_the_card(dark_shades):
+    for first, second in itertools.combinations(REGIME_COLORS.values(), 2):
+        assert _contrast(first, second) >= 1.3
+    for color in REGIME_COLORS.values():
+        assert _contrast(color, dark_shades[7]) >= 4.5
+
+
+def test_regime_fills_match_the_regime_colors():
+    for regime, color in REGIME_COLORS.items():
+        channels = ",".join(str(int(color[i : i + 2], 16)) for i in (1, 3, 5))
+        assert REGIME_FILLS[regime] == f"rgba({channels},0.10)"
+
+
+def test_small_text_stands_out_from_the_card(demo_app, dark_shades):
+    shades = {"dimmed": dark_shades[2]} | {f"dark.{i}": c for i, c in enumerate(dark_shades)}
+    colors = {
+        text.children: shades[text.c]
+        for text in _components(demo_app.layout)
+        if isinstance(text, dmc.Text) and text.c in shades and re.search(r"\w", text.children)
+    }
+    css = (Path(app_mod.__file__).parent / "assets" / "styles.css").read_text()
+    marks = re.search(r"markLabel \{[^}]*?color: (#\w{6})", css).group(1)
+
+    assert any("Kyle 1985" in text for text in colors)
+    assert min(_contrast(color, dark_shades[7]) for color in colors.values()) >= 4.5
+    assert _contrast(marks, dark_shades[7]) >= 4.5
+
+
+def test_the_slider_and_the_page_language_are_named_for_screen_readers(demo_app):
+    (slider,) = [c for c in _components(demo_app.layout) if isinstance(c, dmc.RangeSlider)]
+    page = demo_app.server.test_client().get("/").get_data(as_text=True)
+
+    assert slider.thumbFromLabel == "First bar shown"
+    assert slider.thumbToLabel == "Last bar shown"
+    assert '<html lang="en">' in page
 
 
 # ---------------------------------------------------------------------------

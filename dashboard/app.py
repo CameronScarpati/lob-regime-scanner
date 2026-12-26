@@ -316,6 +316,8 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         assets_folder=os.path.join(os.path.dirname(__file__), "assets"),
     )
 
+    dash_app.index_string = dash_app.index_string.replace("<html>", '<html lang="en">')
+
     dash_app.layout = dmc.MantineProvider(
         id="mantine-provider",
         forceColorScheme="dark",
@@ -562,6 +564,8 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                 marks=slider_marks,
                                                 step=1,
                                                 minRange=10,
+                                                thumbFromLabel="First bar shown",
+                                                thumbToLabel="Last bar shown",
                                                 color="blue",
                                                 size="sm",
                                                 style={"flex": "1", "minWidth": "300px"},
@@ -643,12 +647,12 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                     dmc.Text(
                                         methods,
                                         size="xs",
-                                        c="dark.3",
+                                        c="dimmed",
                                     ),
                                     dmc.Text(
                                         size_label,
                                         size="xs",
-                                        c="dark.3",
+                                        c="dimmed",
                                     ),
                                 ],
                             ),
