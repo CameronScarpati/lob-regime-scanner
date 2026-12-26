@@ -12,9 +12,11 @@ Output schema (per the project spec):
     bid_qty_1..N: float64
     ask_price_1..N: float64
     ask_qty_1..N: float64
-    last_trade_price: float64
-    last_trade_qty: float64
-    last_trade_side: str
+    last_trade_price: float64  (blank placeholder)
+    last_trade_qty: float64    (blank placeholder)
+    last_trade_side: str       (blank placeholder)
+
+Only process_events_to_parquet adds the three last-trade columns.
 """
 
 import logging
@@ -49,7 +51,7 @@ def _is_bid(side: str) -> bool:
 class OrderBook:
     """In-memory order book maintaining bid and ask price levels.
 
-    Bids are stored highest-price-first; asks lowest-price-first.
+    Levels are kept in the order they arrive; ``top_n`` sorts them, best price first.
     A quantity of zero removes the level.
     """
 

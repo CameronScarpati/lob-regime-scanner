@@ -5,7 +5,7 @@ from tardis.dev with columns: timestamp, local_timestamp,
 asks[0..N].price, asks[0..N].amount, bids[0..N].price, bids[0..N].amount.
 
 Provides two loading paths:
-  - load(): Expands into per-level events for BookReconstructor (slow, legacy)
+  - load(): Expands into per-level events for src.book_reconstructor.reconstruct (slow, legacy)
   - load_snapshots(): Converts directly to the snapshots DataFrame format
     used by the features pipeline — much faster, skips reconstruct step.
 """

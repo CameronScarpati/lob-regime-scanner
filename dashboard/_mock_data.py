@@ -113,7 +113,7 @@ def generate_features(
     freq: str = "1s",
     regimes: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """Generate a feature DataFrame matching ``features.compute_features``.
+    """Generate the feature columns under the names the dashboard panels read.
 
     Features: OFI_1, OFI_5, OFI_10, OFI_velocity, VPIN, book_imbalance,
     weighted_mid, spread_bps, kyle_lambda, trade_aggression, cancel_ratio,

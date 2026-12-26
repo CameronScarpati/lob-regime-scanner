@@ -67,7 +67,7 @@ public:
     int64_t last_update_ts() const { return last_update_ts_; }
 
 private:
-    // bids: std::map with std::greater -> highest price first (rbegin = best)
+    // bids: std::map with std::greater -> highest price first (begin = best)
     // asks: std::map with default order -> lowest price first (begin = best)
     std::map<double, double, std::greater<double>> bids_;
     std::map<double, double> asks_;

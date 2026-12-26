@@ -311,7 +311,7 @@ def compute_book_imbalance(df: pd.DataFrame, depth: int = N_LEVELS) -> pd.Series
 
 
 def compute_weighted_mid(df: pd.DataFrame) -> pd.Series:
-    """ask_1 × bid_qty_1 + bid_1 × ask_qty_1) / (bid_qty_1 + ask_qty_1)."""
+    """(ask_1 × bid_qty_1 + bid_1 × ask_qty_1) / (bid_qty_1 + ask_qty_1)."""
     num = df["ask_price_1"] * df["bid_qty_1"] + df["bid_price_1"] * df["ask_qty_1"]
     denom = df["bid_qty_1"] + df["ask_qty_1"]
     denom = denom.replace(0, np.nan)
