@@ -22,13 +22,21 @@ logger = logging.getLogger(__name__)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 
 
+def _min_rows_to_fit(n_states: int) -> int:
+    """Fewest rows the HMM is fitted on.
+
+    K-means init needs at least ``n_states`` rows, and a usable transition
+    matrix needs many more.
+    """
+    return max(n_states * 4, 20)
+
+
 def _resolve_split(n_rows: int, train_frac: float | None, n_states: int) -> int | None:
     """Index splitting train from held-out data, or None to fit in-sample.
 
-    The training slice must be large enough to actually fit the HMM (k-means
-    init needs at least ``n_states`` rows, and a usable transition matrix
-    needs many more), so tiny inputs fall back to the in-sample path rather
-    than raising from inside hmmlearn.
+    The training slice must be large enough to actually fit the HMM, so tiny
+    inputs fall back to the in-sample path rather than raising from inside
+    hmmlearn.
     """
     if train_frac is None:
         return None
@@ -36,7 +44,7 @@ def _resolve_split(n_rows: int, train_frac: float | None, n_states: int) -> int 
         raise ValueError(f"train_frac must be in (0, 1), got {train_frac}")
 
     split_idx = int(n_rows * train_frac)
-    min_train = max(n_states * 4, 20)
+    min_train = _min_rows_to_fit(n_states)
     if split_idx < min_train or n_rows - split_idx < 2:
         logger.warning(
             "Too few samples (%d) for a %.0f%% walk-forward split "
@@ -48,6 +56,24 @@ def _resolve_split(n_rows: int, train_frac: float | None, n_states: int) -> int 
         )
         return None
     return split_idx
+
+
+def rows_to_fit(features: pd.DataFrame, n_states: int) -> pd.DataFrame:
+    """Rows of *features* that have every value, for fitting the HMM.
+
+    The first rows of each stretch miss the features whose window is not filled
+    yet; a stand-in value there would be fitted like a reading. If too few
+    complete rows are left, all rows are used, with 0.0 for a missing value.
+    """
+    complete = features.dropna()
+    if len(complete) >= _min_rows_to_fit(n_states):
+        return complete
+    logger.warning(
+        "Only %d of %d rows have every feature; fitting on all of them.",
+        len(complete),
+        len(features),
+    )
+    return features.fillna(0.0)
 
 
 def _bar_returns(mid: pd.Series, gaps: np.ndarray) -> np.ndarray:
@@ -217,12 +243,14 @@ def run_pipeline(
     # handles normalisation; rolling z-score would remove the very
     # heteroscedasticity the HMM needs to distinguish regimes.
     logger.info("Computing features ...")
-    feature_matrix = build_feature_matrix(
+    observed = build_feature_matrix(
         snap_df,
         standardize=False,
         vpin_bucket_volume=vpin_bucket_volume,
         gaps=gaps,
+        fill_warmup=False,
     )
+    feature_matrix = observed.fillna(0.0)
 
     # Select a curated subset for HMM to avoid curse of dimensionality
     # (36 candidate features with full covariance → about 2,100 params for 3 states).
@@ -231,7 +259,7 @@ def run_pipeline(
 
     # ── Step 3: Fit HMM and decode regimes ───────────────────────────────
     n_samples = len(hmm_features)
-    fit_features = hmm_features.iloc[:split_idx] if split_idx is not None else hmm_features
+    fit_features = rows_to_fit(observed[hmm_cols].iloc[:split_idx], hmm_n_states)
     logger.info(
         "Fitting HMM with %d states on %d features (%d of %d samples) ...",
         hmm_n_states,

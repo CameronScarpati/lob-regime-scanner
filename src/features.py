@@ -481,6 +481,7 @@ def build_feature_matrix(
     standardize: bool = True,
     vpin_bucket_volume: float | None = None,
     gaps: np.ndarray | None = None,
+    fill_warmup: bool = True,
 ) -> pd.DataFrame:
     """Assemble all features into a (T, F) matrix.
 
@@ -502,6 +503,8 @@ def build_feature_matrix(
     gaps : boolean mask of the rows that follow missing data (see
         :func:`src.data_loader.gap_before`).  Every feature restarts at such
         a row, as it does at the first one, so no window spans the gap.
+    fill_warmup : if True, a value whose window is not filled yet is 0.0.  If
+        False, it stays missing, so a model can be fitted without those rows.
 
     Returns
     -------
@@ -532,10 +535,11 @@ def build_feature_matrix(
                 include_vpin=include_vpin,
                 standardize=standardize,
                 vpin_bucket_volume=vpin_bucket_volume,
+                fill_warmup=fill_warmup,
             )
             for _, stretch in df.groupby(np.cumsum(gaps))
         ]
-        return pd.concat(stretches).fillna(0.0)
+        return pd.concat(stretches)
 
     parts: list[pd.DataFrame | pd.Series] = []
 
@@ -588,11 +592,11 @@ def build_feature_matrix(
     # ---- NaN / inf handling -----------------------------------------------
     # Forward-fill only: backward-filling would leak future values into the
     # warm-up rows (lookahead). Remaining leading NaNs (rolling-window and
-    # VPIN warm-up) are set to 0.0, which is causal but means the earliest
-    # rows carry a neutral placeholder rather than a real signal.
+    # VPIN warm-up) have no causal value; 0.0 only holds their place.
     features.replace([np.inf, -np.inf], np.nan, inplace=True)
     features.ffill(inplace=True)
-    features.fillna(0.0, inplace=True)
+    if fill_warmup:
+        features.fillna(0.0, inplace=True)
 
     logger.info(
         "Feature matrix assembled: shape %s, columns: %s",

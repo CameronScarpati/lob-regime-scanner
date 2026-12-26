@@ -88,17 +88,17 @@ def run_default_pipeline(data_dir: str) -> dict:
 
 
 def fit_restart(features: pd.DataFrame, split: int, seed: int) -> dict:
-    """Fit one restart on the training rows and decode every row causally."""
+    """Fit one restart on the complete training rows and decode every row causally."""
     detector = RegimeDetector(
         n_states=3, covariance_type="diag", random_state=seed, labels=REGIME_LABELS
     )
-    detector.fit(features.iloc[:split], n_restarts=1)
+    detector.fit(pipeline.rows_to_fit(features.iloc[:split], n_states=3), n_restarts=1)
     return {
         "seed": seed,
         "log_likelihood": detector.diagnostics.log_likelihood,
         "n_iter": detector.diagnostics.n_iter,
         "converged": detector.diagnostics.converged,
-        "states": detector.predict_filtered(features),
+        "states": detector.predict_filtered(features.fillna(0.0)),
     }
 
 
@@ -243,6 +243,7 @@ def main() -> None:
                 snapshots,
                 standardize=False,
                 vpin_bucket_volume=estimate_vpin_bucket_volume(snapshots.iloc[:split]),
+                fill_warmup=False,
             )[HMM_FEATURE_COLS]
             restarts = [
                 pool.submit(fit_restart, features, split, HMM_SEED + i) for i in range(N_RESTARTS)

@@ -11,6 +11,7 @@ from src.features import (
     N_LEVELS,
     OFI_DEPTHS,
     RVOL_HORIZONS,
+    ZSCORE_WINDOW,
     _rolling_zscore,
     build_feature_matrix,
     compute_book_imbalance,
@@ -501,6 +502,17 @@ class TestFeatureCausality:
         # Guard against a re-introduced bfill, which would copy row 1 back
         assert fm["ofi_1"].iloc[0] != pytest.approx(raw_row1_proxy)
         assert fm["ofi_cks_1"].iloc[0] != pytest.approx(raw_row1_cks)
+
+    def test_only_the_warm_up_rows_miss_a_value_when_they_are_not_filled(
+        self, snapshot_df: pd.DataFrame
+    ) -> None:
+        raw = build_feature_matrix(snapshot_df, standardize=False, fill_warmup=False)
+        filled = build_feature_matrix(snapshot_df, standardize=False)
+        first_complete = ZSCORE_WINDOW // 2 + 1
+
+        complete = raw[HMM_FEATURE_COLS].notna().all(axis=1)
+        assert complete.tolist() == [row >= first_complete for row in range(len(raw))]
+        pd.testing.assert_frame_equal(raw.fillna(0.0), filled)
 
     def test_future_rows_do_not_change_past_features(self, snapshot_df: pd.DataFrame) -> None:
         """Truncating the input must not change any surviving feature row."""

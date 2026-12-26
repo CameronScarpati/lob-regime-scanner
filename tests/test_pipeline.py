@@ -14,9 +14,9 @@ import pytest
 
 from dashboard import pipeline as pipeline_mod
 from dashboard.app import create_app, parse_args
-from dashboard.pipeline import _bar_returns, _resolve_split, run_pipeline
+from dashboard.pipeline import _bar_returns, _resolve_split, rows_to_fit, run_pipeline
 from src.backtest import run_backtest
-from src.features import N_LEVELS
+from src.features import N_LEVELS, ZSCORE_WINDOW
 
 
 def _make_snapshots(n: int = 900, seed: int = 7) -> pd.DataFrame:
@@ -437,6 +437,37 @@ def test_a_start_and_end_time_cut_the_bars_inside_the_day(raw_dir, write_rows, g
     assert bars.min() >= start
     assert bars.max() <= end
     assert len(bars) == 300
+
+
+# ---------------------------------------------------------------------------
+# Rows without every feature do not reach the fitted model
+# ---------------------------------------------------------------------------
+
+
+def test_the_model_is_fitted_from_the_first_row_that_has_every_feature(stub_loader, monkeypatch):
+    fitted = []
+    original = pipeline_mod.RegimeDetector.fit
+
+    def recording(self, X, *args, **kwargs):
+        fitted.append(X)
+        return original(self, X, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline_mod.RegimeDetector, "fit", recording)
+    result = run_pipeline(sample_interval_us=1_000_000)
+
+    (rows,) = fitted
+    split = result["backtest_stats"]["split_index"]
+    assert rows.index.tolist() == list(range(ZSCORE_WINDOW // 2 + 1, split))
+    assert len(result["hmm"]["states"]) == len(stub_loader)
+
+
+def test_too_few_complete_rows_fall_back_to_all_of_them():
+    features = pd.DataFrame({"a": [np.nan] * 19 + [1.0] * 20, "b": 2.0})
+
+    assert len(rows_to_fit(features, n_states=3)) == 20
+    everything = rows_to_fit(features.iloc[:-1], n_states=3)
+    assert len(everything) == 38
+    assert everything["a"].iloc[0] == 0.0
 
 
 # ---------------------------------------------------------------------------
