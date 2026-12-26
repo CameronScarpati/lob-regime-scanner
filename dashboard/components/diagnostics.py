@@ -17,6 +17,7 @@ from dashboard._constants import (
     REGIME_NAMES,
     XAXIS_STYLE,
 )
+from dashboard.components.time_axis import gap_breaks
 
 
 def _add_regime_backgrounds(
@@ -268,6 +269,7 @@ def create_diagnostics_figure(
     fig.update_yaxes(title_text="bps", row=spread_row, col=1)
     fig.update_yaxes(title_text="PnL", row=pnl_row, col=1)
     fig.update_xaxes(title_text="", row=pnl_row, col=1)
+    fig.update_xaxes(rangebreaks=gap_breaks(timestamps))
 
     fig.update_layout(
         **PLOTLY_LAYOUT_DEFAULTS,

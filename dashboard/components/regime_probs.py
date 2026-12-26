@@ -14,6 +14,7 @@ from dashboard._constants import (
     REGIME_NAMES,
     XAXIS_STYLE,
 )
+from dashboard.components.time_axis import gap_breaks
 
 
 def create_regime_probs_figure(
@@ -100,6 +101,7 @@ def create_regime_probs_figure(
     )
     fig.update_xaxes(
         title_text="",
+        rangebreaks=gap_breaks(timestamps),
         row=1,
         col=1,
         **XAXIS_STYLE,

@@ -18,6 +18,7 @@ from dashboard._constants import (
     REGIME_NAMES,
     XAXIS_STYLE,
 )
+from dashboard.components.time_axis import gap_breaks
 
 
 def _build_volume_matrix(
@@ -73,6 +74,9 @@ def create_heatmap_figure(
     snapshots : DataFrame with book_reconstructor schema.
     regimes : 1-D array of regime labels (0, 1, 2) aligned to snapshots.
     """
+    # Found on the full bars: thinning widens the spacing the gaps are measured by
+    breaks = gap_breaks(snapshots["timestamp"])
+
     # Subsample all arrays together so mid-price, regimes, and trades align
     max_time_steps = 2000
     if len(snapshots) > max_time_steps:
@@ -224,6 +228,7 @@ def create_heatmap_figure(
         col=1,
         **XAXIS_STYLE,
     )
+    fig.update_xaxes(rangebreaks=breaks)
 
     fig.update_layout(
         **PLOTLY_LAYOUT_DEFAULTS,

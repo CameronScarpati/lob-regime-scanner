@@ -1,6 +1,8 @@
 """Tests for the Plotly Dash dashboard components, mock data, and pipeline."""
 
+import dash_mantine_components as dmc
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
 import pytest
@@ -212,6 +214,19 @@ class TestDepthSurfacePanel:
         assert len(fig.data) == 1
         assert isinstance(fig.data[0], go.Surface)
 
+    def test_time_axis_shows_the_times_of_the_thinned_rows(self):
+        snapshots = generate_snapshots(n_timestamps=1000, freq="100ms")
+        fig = create_depth_surface_figure(snapshots, np.zeros(1000, dtype=int))
+        shown = pd.DatetimeIndex(list(fig.data[0].y))
+        axis = fig.layout.scene.yaxis
+
+        assert shown.equals(pd.DatetimeIndex(snapshots["timestamp"].iloc[::5]))
+        assert axis.type == "category"
+        assert len(axis.tickvals) == 6
+        assert list(axis.ticktext) == [
+            pd.Timestamp(value).strftime("%m-%d %H:%M") for value in axis.tickvals
+        ]
+
 
 class TestDiagnosticsPanel:
     @pytest.fixture()
@@ -236,6 +251,45 @@ class TestDiagnosticsPanel:
         fig = create_diagnostics_figure(features, data["hmm"]["states"], data["cumulative_pnl"])
         # VPIN + OFI + Spread + PnL = 4 scatter traces
         assert len(fig.data) == 4
+
+
+# ---------------------------------------------------------------------------
+# Dates without data
+# ---------------------------------------------------------------------------
+
+
+def _time_axes(data: dict) -> list:
+    """The time axes of the three figures that are drawn over time."""
+    states, timestamps = data["hmm"]["states"], data["features"]["timestamp"].values
+    heatmap = create_heatmap_figure(data["snapshots"], states)
+    probs = create_regime_probs_figure(
+        timestamps, data["hmm"]["state_probs"], data["hmm"]["transition_matrix"]
+    )
+    diagnostics = create_diagnostics_figure(data["features"], states, data["cumulative_pnl"])
+    axes = [*heatmap.select_xaxes(), *probs.select_xaxes(col=1), *diagnostics.select_xaxes()]
+    assert len(axes) == 8
+    return axes
+
+
+@pytest.mark.parametrize("n_bars", [200, 5000])
+def test_dates_without_data_are_cut_from_every_time_axis(n_bars):
+    data = generate_all(n_timestamps=n_bars, start="2025-01-01")
+    for frame in (data["snapshots"], data["features"]):
+        frame.loc[n_bars // 2 + 1 :, "timestamp"] += pd.Timedelta(days=31)
+    times = data["features"]["timestamp"]
+
+    for axis in _time_axes(data):
+        (gap,) = axis.rangebreaks
+        assert [pd.Timestamp(bound) for bound in gap.bounds] == [
+            times[n_bars // 2],
+            times[n_bars // 2 + 1],
+        ]
+
+
+def test_contiguous_days_have_no_axis_break():
+    data = generate_all(n_timestamps=200, start="2025-01-01 23:00", freq="1min")
+
+    assert all(not axis.rangebreaks for axis in _time_axes(data))
 
 
 # ---------------------------------------------------------------------------
@@ -362,6 +416,37 @@ class TestLabelsDescribeTheLoadedData:
         page = self._page_text(monkeypatch, ["synthetic"])
         assert '"5000ms"' in page
         assert '"1000ms"' not in page
+
+
+class TestDatesOfTheLoadedBars:
+    @staticmethod
+    def _page(monkeypatch, start: str) -> tuple[str, list[str]]:
+        """Header date and slider marks for 61 minutes from *start*, with other dates typed."""
+        data = generate_all(n_timestamps=61, start=start, freq="1min")
+        monkeypatch.setattr(app_mod, "load_data", lambda args: data)
+        args = app_mod.parse_args(["--start", "2024-12-01", "--end", "2025-03-01"])
+        components = list(_components(app_mod.create_app(args).layout))
+        (date,) = [
+            group.children[1].children
+            for group in components
+            if isinstance(group, dmc.Group)
+            and isinstance(group.children[0], dmc.Badge)
+            and group.children[0].children == "Date"
+        ]
+        (slider,) = [c for c in components if isinstance(c, dmc.RangeSlider)]
+        return date, [mark["label"] for mark in slider.marks]
+
+    def test_one_day(self, monkeypatch):
+        date, marks = self._page(monkeypatch, "2025-02-01 09:00")
+        assert date == "2025-02-01 09:00 - 2025-02-01 10:00"
+        assert marks[0] == "09:00:00"
+        assert marks[-1] == "10:00:00"
+
+    def test_two_days(self, monkeypatch):
+        date, marks = self._page(monkeypatch, "2025-02-01 23:30")
+        assert date == "2025-02-01 23:30 - 2025-02-02 00:30"
+        assert marks[0] == "02-01 23:30"
+        assert marks[-1] == "02-02 00:30"
 
 
 class TestSourceTravelsWithTheFiles:

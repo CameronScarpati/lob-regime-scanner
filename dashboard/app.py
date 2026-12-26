@@ -240,23 +240,18 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     else:
         source_label = _source_label(data.get("exchanges", []), args.symbol)
 
-    date_label = ""
-    if args.start and args.end:
-        date_label = f"{args.start} - {args.end}"
-    elif args.start:
-        date_label = f"{args.start} - ..."
-    elif args.end:
-        date_label = f"... - {args.end}"
-    else:
-        date_label = "Full range"
+    # The loaded bars can cover less than the dates asked for
+    timestamps = feat["timestamp"]
+    first, last = timestamps.iloc[0], timestamps.iloc[-1]
+    date_label = f"{first:%Y-%m-%d %H:%M} - {last:%Y-%m-%d %H:%M}"
 
     # Prepare time-range slider marks
-    timestamps = feat["timestamp"]
+    mark_format = "%H:%M:%S" if first.date() == last.date() else "%m-%d %H:%M"
     n_points = len(timestamps)
     n_marks = 6
     mark_indices = np.linspace(0, n_points - 1, n_marks, dtype=int)
     slider_marks = [
-        {"value": int(idx), "label": str(timestamps.iloc[idx].strftime("%H:%M:%S"))}
+        {"value": int(idx), "label": str(timestamps.iloc[idx].strftime(mark_format))}
         for idx in mark_indices
     ]
 
