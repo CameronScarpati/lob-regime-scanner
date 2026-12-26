@@ -339,8 +339,9 @@ def test_dates_without_data_are_cut_from_every_time_axis(n_bars):
 
     for axis in _time_axes(data):
         (gap,) = axis.rangebreaks
+        # Plotly hides a point on the first bound: the last bar must lie before it
         assert [pd.Timestamp(bound) for bound in gap.bounds] == [
-            times[n_bars // 2],
+            times[n_bars // 2] + (times[1] - times[0]),
             times[n_bars // 2 + 1],
         ]
 
