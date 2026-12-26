@@ -17,13 +17,22 @@ REGIME_FILLS = {
     2: "rgba(239,108,108,0.10)",
 }
 
+# When the backtest closes a position (see src.backtest.run_backtest)
+EXIT_RULE = "close on Toxic or Quiet, or once the trade has lost more than 0.002 net"
+
+# Shown at the top of the page in demo mode only
+DEMO_NOTICE = (
+    "Demo: the regimes, features and P&L are random numbers; no model is "
+    "fitted and no rule is traded. The panel texts describe the real pipeline."
+)
+
 # ── Panel descriptions (educational) ──
 PANEL_DESCRIPTIONS = {
     "heatmap": (
         "Resting limit-order volume across price levels over time. "
         "Bright regions indicate liquidity clusters; the dotted line "
-        "tracks the mid-price. Diamond markers flag large trades "
-        "(top 10 percentile by size)."
+        "tracks the mid-price. In demo mode, diamond markers flag large "
+        "trades (top 10 percentile by size); snapshot files hold no trades."
     ),
     "regime_probs": (
         "Posterior state probabilities from a 3-state Gaussian HMM "
@@ -47,8 +56,8 @@ PANEL_DESCRIPTIONS = {
         "regime-aware strategy (see the Strategy Performance bar above for "
         "the execution and cost assumptions behind this run). "
         "While flat, the strategy enters in the OFI direction on any "
-        "Trending bar, except right after a Toxic bar or during a cooldown, "
-        "and flattens when a Toxic regime is detected. "
+        "Trending bar, except right after a Toxic bar or during a cooldown. "
+        f"Exit rule: {EXIT_RULE}. "
         "Coloured dotted lines show regime-conditional means."
     ),
 }

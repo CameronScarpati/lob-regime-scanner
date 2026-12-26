@@ -62,7 +62,7 @@ def _bar_returns(mid: pd.Series, gaps: np.ndarray) -> np.ndarray:
 
 
 class NoDataError(Exception):
-    """Raised when no local data files are found."""
+    """Raised when no local data files are found, or they hold too few snapshots."""
 
 
 def _find_data_files(
@@ -74,16 +74,20 @@ def _find_data_files(
 
     Raises NoDataError with a helpful message if nothing is found.
     """
+    # The first of a month is free to download
+    download_command = (
+        f"python data/download.py --symbol {symbol} --start 2024-01-01 --end 2024-01-01"
+    )
     if not DATA_DIR.exists():
         raise NoDataError(
             f"Data directory {DATA_DIR} does not exist.\n"
-            "Run `python data/download.py` to fetch order book snapshots first."
+            f"Run `{download_command}` to fetch order book snapshots first."
         )
 
     if not find_files(DATA_DIR, symbol):
         raise NoDataError(
             f"No data files for {symbol} found in {DATA_DIR}.\n"
-            f"Run `python data/download.py --symbol {symbol}` to download data first."
+            f"Run `{download_command}` to download data first."
         )
 
     return DATA_DIR
@@ -143,7 +147,7 @@ def run_pipeline(
     Raises
     ------
     NoDataError
-        If no local data files are found.
+        If no local data files are found, or fewer snapshots than states are left.
     """
     data_dir = _find_data_files(symbol, start, end)
 
@@ -172,6 +176,12 @@ def run_pipeline(
 
     if snap_df.empty:
         raise NoDataError(f"No snapshots remain after date filtering ({start} – {end}).")
+
+    if len(snap_df) < hmm_n_states:
+        raise NoDataError(
+            f"Only {len(snap_df)} snapshot(s) of {symbol} loaded, "
+            f"fewer than the {hmm_n_states} states of the model."
+        )
 
     snap_df = snap_df.reset_index(drop=True)
 

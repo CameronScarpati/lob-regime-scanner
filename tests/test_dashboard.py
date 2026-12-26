@@ -1,5 +1,12 @@
 """Tests for the Plotly Dash dashboard components, mock data, and pipeline."""
 
+import inspect
+import re
+import runpy
+import shutil
+import sys
+from unittest.mock import MagicMock
+
 import dash_mantine_components as dmc
 import numpy as np
 import pandas as pd
@@ -8,7 +15,8 @@ import plotly.io as pio
 import pytest
 
 from dashboard import app as app_mod
-from dashboard._constants import REGIME_COLORS, REGIME_NAMES
+from dashboard import pipeline
+from dashboard._constants import DEMO_NOTICE, REGIME_COLORS, REGIME_NAMES
 from dashboard._mock_data import (
     generate_all,
     generate_backtest_stats,
@@ -24,6 +32,8 @@ from dashboard.components.diagnostics import create_diagnostics_figure
 from dashboard.components.heatmap import _build_volume_matrix, create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
 from dashboard.pipeline import run_pipeline
+from data import download as download_mod
+from src.backtest import run_backtest
 from src.features import compute_ofi_cks
 
 # ---------------------------------------------------------------------------
@@ -412,6 +422,39 @@ class TestPipeline:
 
         assert issubclass(NoDataError, Exception)
 
+    @pytest.mark.parametrize("folder", [".", "missing"])
+    def test_the_suggested_download_command_runs(self, folder, tmp_path, monkeypatch):
+        monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / folder)
+        with pytest.raises(pipeline.NoDataError) as error:
+            run_pipeline("ETHUSDT")
+        command = re.search(r"`python (.+?)`", str(error.value)).group(1).split()
+
+        # Run a copy: the script saves next to itself
+        script = tmp_path / command[0]
+        script.parent.mkdir()
+        shutil.copy(download_mod.__file__, script)
+        get = MagicMock(return_value=MagicMock(status_code=200, content=b"day"))
+        monkeypatch.setattr(download_mod.requests, "get", get)
+        monkeypatch.setattr(sys, "argv", command)
+        runpy.run_path(str(script), run_name="__main__")
+
+        (saved,) = (script.parent / "raw").iterdir()
+        assert saved.name == "bybit_book_snapshot_25_2024-01-01_ETHUSDT.csv.gz"
+
+    def test_fewer_snapshots_than_states_are_refused(self, raw_dir, write_rows, generated_rows):
+        write_rows(raw_dir, generated_rows.head(2))
+
+        with pytest.raises(pipeline.NoDataError, match="Only 2 snapshot"):
+            run_pipeline("BTCUSDT")
+
+    def test_sample_interval_is_passed_on_in_microseconds(self, monkeypatch):
+        run = MagicMock()
+        monkeypatch.setattr(pipeline, "run_pipeline", run)
+
+        app_mod.load_data(app_mod.parse_args(["--sample-interval", "250"]))
+
+        assert run.call_args.kwargs["sample_interval_us"] == 250_000
+
 
 # ---------------------------------------------------------------------------
 # Header and summary labels
@@ -674,6 +717,64 @@ def test_regime_durations_are_in_seconds_for_five_second_bars(durations):
     shown, true_seconds = durations(5)
 
     assert shown == pytest.approx(true_seconds, abs=0.5)
+
+
+# ---------------------------------------------------------------------------
+# What the page says about its numbers
+# ---------------------------------------------------------------------------
+
+
+def _page_text(layout) -> str:
+    """Every piece of text on the page, one to a line."""
+    children = [getattr(component, "children", None) for component in _components(layout)]
+    pieces = [c if isinstance(c, list) else [c] for c in children]
+    return "\n".join(text for piece in pieces for text in piece if isinstance(text, str))
+
+
+@pytest.fixture
+def file_page(raw_dir, write_rows, generated_rows) -> str:
+    """Text of a page built from a file of a spot exchange."""
+    write_rows(raw_dir, generated_rows.head(300).assign(exchange="binance"), exchange="binance")
+    return _page_text(app_mod.create_app(app_mod.parse_args([])).layout)
+
+
+def test_the_demo_page_says_that_its_numbers_are_random():
+    page = _page_text(app_mod.create_app(app_mod.parse_args(["--demo"])).layout)
+
+    assert DEMO_NOTICE in page.splitlines()
+    assert "None (mock regimes)" in page
+    assert "Random numbers" in page
+    assert not re.search(r"GaussianHMM|Baum-Welch|covariance HMM|enter on Trending", page)
+
+
+def test_a_page_built_from_files_names_the_model_and_has_no_demo_notice(file_page):
+    assert DEMO_NOTICE not in file_page
+    assert "mock regimes" not in file_page
+    assert "GaussianHMM (K=3, diag cov)" in file_page
+    assert "Baum-Welch" in file_page
+
+
+def test_a_spot_symbol_is_not_called_a_perpetual(file_page):
+    assert "Tardis, binance (BTCUSDT)" in file_page
+    assert "BTCUSDT" in file_page.splitlines()
+    assert "Perp" not in file_page
+
+
+@pytest.mark.parametrize("train_frac", [0.7, None])
+def test_the_exit_rule_gives_the_loss_the_backtest_stops_at(monkeypatch, train_frac):
+    data = generate_all(n_timestamps=60)
+    data["backtest_stats"] = {}
+    if train_frac:
+        data["backtest_stats"] = {"out_of_sample": {}, "split_index": 42, "train_frac": train_frac}
+    monkeypatch.setattr(app_mod, "load_data", lambda _args: data)
+    page = _page_text(app_mod.create_app(app_mod.parse_args([])).layout)
+
+    losses = re.findall(
+        r"close on Toxic or Quiet, or once the trade has lost more than ([\d.]*\d) net", page
+    )
+
+    stop_loss = inspect.signature(run_backtest).parameters["stop_loss"].default
+    assert [float(loss) for loss in losses] == [stop_loss] * 2  # caption and diagnostics panel
 
 
 # ---------------------------------------------------------------------------
