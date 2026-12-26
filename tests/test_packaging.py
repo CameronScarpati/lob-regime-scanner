@@ -1,10 +1,13 @@
 """Tests for the build configuration in setup.py."""
 
+import ast
 import os
+import re
 import runpy
 import subprocess
 import sys
 import tomllib
+from importlib.metadata import packages_distributions
 from pathlib import Path
 
 import pytest
@@ -65,6 +68,35 @@ def test_requirements_and_pyproject_name_the_same_lower_bounds():
 
     assert needed <= listed
     assert listed <= needed | optional
+
+
+def _normalized(name: str) -> str:
+    """A package name as the package index compares it."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _imported_packages(*folders: str) -> set[str]:
+    """Top-level names of every absolute import in the Python files of *folders*."""
+    names = set()
+    for folder in folders:
+        for path in (REPO_ROOT / folder).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    names |= {alias.name.split(".")[0] for alias in node.names}
+                elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                    names.add(node.module.split(".")[0])
+    return names
+
+
+def test_every_imported_package_is_declared():
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    declared = {_normalized(re.match(r"[\w.-]+", line).group()) for line in project["dependencies"]}
+    folders = ("src", "data", "dashboard", "scripts")
+    outside = _imported_packages(*folders) - set(folders) - sys.stdlib_module_names
+
+    distributions = packages_distributions()
+    # pandas loads pyarrow itself to read the Parquet files
+    assert {_normalized(distributions[name][0]) for name in outside} == declared - {"pyarrow"}
 
 
 def test_the_licence_is_an_spdx_expression():
