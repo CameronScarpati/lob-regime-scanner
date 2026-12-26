@@ -651,16 +651,26 @@ def test_an_end_date_loads_every_hour_of_its_day(tmp_path, write_rows, generated
     assert set(hours[hours < pd.Timestamp(limit)]) <= loaded
 
 
-def test_files_without_rows_give_an_empty_frame(tmp_path, write_rows, five_rows):
+both_loaders = pytest.mark.parametrize("load_files", [load_directory, load_snapshots_directory])
+
+
+@both_loaders
+def test_files_without_rows_give_an_empty_frame(
+    tmp_path, write_rows, five_rows, load_files, caplog
+):
     write_rows(tmp_path, five_rows.head(0), day="2025-02-01")
     write_rows(tmp_path, five_rows.head(0), day="2025-02-02")
 
-    assert load_snapshots_directory(tmp_path, symbol="BTCUSDT").empty
+    assert load_files(tmp_path, symbol="BTCUSDT").empty
+    assert f"The data files in {tmp_path} hold no" in caplog.text
 
 
-def test_a_file_without_rows_adds_nothing_to_a_full_one(tmp_path, write_rows, five_rows):
+@both_loaders
+def test_a_file_without_rows_adds_nothing_to_a_full_one(
+    tmp_path, write_rows, five_rows, load_files
+):
     write_rows(tmp_path, five_rows)
-    alone = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+    alone = load_files(tmp_path, symbol="BTCUSDT")
     write_rows(tmp_path, five_rows.head(0), day="2025-02-02")
 
-    pd.testing.assert_frame_equal(load_snapshots_directory(tmp_path, symbol="BTCUSDT"), alone)
+    pd.testing.assert_frame_equal(load_files(tmp_path, symbol="BTCUSDT"), alone)

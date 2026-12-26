@@ -33,6 +33,8 @@ GAP_SPACINGS = 100
 # never held whole.
 CHUNK_ROWS = 10_000
 
+EVENT_COLUMNS = ["timestamp_us", "type", "side", "price", "qty", "update_id", "seq"]
+
 
 def bar_spacing_us(timestamps: np.ndarray, default_us: int) -> float:
     """Median spacing of the loaded bars, in microseconds.
@@ -346,9 +348,7 @@ def load_directory(
 
     if not files:
         logger.warning("No data files found in %s", directory)
-        return pd.DataFrame(
-            columns=["timestamp_us", "type", "side", "price", "qty", "update_id", "seq"]
-        )
+        return pd.DataFrame(columns=EVENT_COLUMNS)
     _require_one_series(files)
 
     next_id = 0
@@ -359,7 +359,10 @@ def load_directory(
             # Number the rows on from the last file, so no id is used twice.
             frame[["update_id", "seq"]] += next_id
             next_id = int(frame["seq"].max()) + 1
-        frames.append(frame)
+            frames.append(frame)
+    if not frames:
+        logger.warning("The data files in %s hold no events", directory)
+        return pd.DataFrame(columns=EVENT_COLUMNS)
 
     df = pd.concat(frames, ignore_index=True)
     if sort:
