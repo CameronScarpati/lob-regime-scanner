@@ -276,7 +276,7 @@ The pipeline computes **36 candidate microstructure features** from Level 2 snap
 ```bash
 make install-dev       # Create venv + install all dependencies
 make test              # Run pytest suite
-make lint              # Run ruff linter
+make lint              # Run ruff linter and mypy type checker
 make format            # Auto-format with ruff
 ```
 

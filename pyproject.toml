@@ -58,7 +58,8 @@ Issues = "https://github.com/CameronScarpati/lob-regime-scanner/issues"
 dev = [
     "pytest>=7.4",
     "pybind11>=2.11",
-    "ruff>=0.4",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
 ]
 
 [tool.setuptools.packages.find]
@@ -83,3 +84,30 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["src", "dashboard", "data"]
+
+[tool.mypy]
+# Most tests have no types: a mistake there shows when they run.
+files = ["src", "dashboard", "data", "scripts", "benchmarks"]
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = [
+    "dash_mantine_components.*",
+    "flowrisk.*",
+    "hmmlearn.*",
+    "plotly.*",
+    "scipy.*",
+    "sklearn.*",
+    # pandas-stubs exists, but it types DataFrame.values as an array the numpy
+    # functions refuse, and reports working code for it.
+    "pandas.*",
+    # The compiled C++ engine.
+    "src.cpp._lob_cpp",
+]
+# These packages come without type information.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "src.hmm_model"
+# The model is None until fit() sets it, and every other public method checks that first.
+disable_error_code = ["union-attr"]

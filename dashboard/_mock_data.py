@@ -235,7 +235,7 @@ def generate_cumulative_pnl(
 def generate_backtest_stats(cumulative_pnl: np.ndarray) -> dict:
     """Compute summary statistics from cumulative PnL for the statistics bar."""
     pnl_diff = np.diff(cumulative_pnl, prepend=0)
-    sharpe = float(np.mean(pnl_diff) / max(np.std(pnl_diff), 1e-10) * np.sqrt(365 * 86400))
+    sharpe = float(np.mean(pnl_diff) / max(np.std(pnl_diff), 1e-10) * np.sqrt(365 * 86400))  # type: ignore[operator]  # numpy before 2.5 types np.std as floating, not as a float
     # Fractional drawdown on a compounded equity curve anchored at 1.0,
     # matching src.backtest._max_drawdown_fraction
     max_dd = _max_drawdown_fraction(pnl_diff)

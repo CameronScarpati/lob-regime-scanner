@@ -13,7 +13,7 @@ Provides two loading paths:
 import logging
 import re
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -166,7 +166,9 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
     row_ids = np.arange(n_rows, dtype=np.int64)
     frames = []
 
-    def events(side: str, rows: np.ndarray, price, qty) -> pd.DataFrame:
+    def events(
+        side: str, rows: np.ndarray, price: np.ndarray | float, qty: np.ndarray | float
+    ) -> pd.DataFrame:
         return pd.DataFrame(
             {
                 "timestamp_us": timestamps[rows],
@@ -326,7 +328,7 @@ def load_directory(
     directory: Path | str,
     symbol: str | None = None,
     sort: bool = True,
-    **kwargs,
+    **kwargs: Any,
 ) -> pd.DataFrame:
     """Load all data files from a directory into a single DataFrame.
 
@@ -499,7 +501,7 @@ def load_snapshots_directory(
     sample_interval_us: int = DEFAULT_SAMPLE_INTERVAL_US,
     start: str | None = None,
     end: str | None = None,
-    **kwargs,
+    **kwargs: Any,
 ) -> pd.DataFrame:
     """Load all Tardis CSV files from a directory into a single snapshots DataFrame.
 

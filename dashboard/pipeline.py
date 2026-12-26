@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from src.backtest import run_backtest
+from src.backtest import BacktestResult, run_backtest
 from src.data_loader import bar_spacing_us, find_files, gap_before, load_snapshots_directory
 from src.features import HMM_FEATURE_COLS, build_feature_matrix, estimate_vpin_bucket_volume
 from src.hmm_model import REGIME_LABELS, RegimeDetector
@@ -316,13 +317,13 @@ def run_pipeline(
         )
     ofi = feature_matrix[ofi_col].values if ofi_col else np.zeros(len(states))
 
-    bt_kwargs = {
+    bt_kwargs: dict[str, Any] = {
         "bars_per_year": bars_per_year,
         "fee_bps": fee_bps,
         "slippage_bps": slippage_bps,
     }
 
-    def _stats(bt) -> dict:
+    def _stats(bt: BacktestResult) -> dict:
         return {
             "sharpe_ratio": round(bt.sharpe_ratio, 2),
             "sharpe_ratio_gross": round(bt.sharpe_ratio_gross, 2),

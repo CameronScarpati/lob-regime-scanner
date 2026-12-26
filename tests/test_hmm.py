@@ -1,5 +1,7 @@
 """Tests for HMM regime detection model and backtest."""
 
+import inspect
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -93,16 +95,30 @@ class TestRegimeDetector:
         assert probs.shape == (len(X), 3)
         np.testing.assert_allclose(probs.sum(axis=1), 1.0, atol=1e-6)
 
-    def test_unfitted_raises(self):
-        """Calling predict/predict_proba before fit raises RuntimeError."""
-        det = RegimeDetector(n_states=3)
+    @pytest.mark.parametrize(
+        "name",
+        [
+            name
+            for name, member in vars(RegimeDetector).items()
+            if inspect.isfunction(member) and not name.startswith("_") and name != "fit"
+        ],
+    )
+    def test_unfitted_raises(self, name):
+        """Calling any public method before fit raises RuntimeError."""
+        method = getattr(RegimeDetector(n_states=3), name)
+        X, states = _make_regime_data()
+        given = {"X": X, "threshold_states": states}
+        wanted = inspect.signature(method).parameters
+        with pytest.raises(RuntimeError, match="not been fitted"):
+            method(**{key: value for key, value in given.items() if key in wanted})
+
+    def test_fit_needs_a_restart(self):
+        """Zero restarts raise ValueError and leave the detector unfitted."""
         X, _ = _make_regime_data()
-        with pytest.raises(RuntimeError, match="not been fitted"):
-            det.predict(X)
-        with pytest.raises(RuntimeError, match="not been fitted"):
-            det.predict_proba(X)
-        with pytest.raises(RuntimeError, match="not been fitted"):
-            det.score(X)
+        det = RegimeDetector(n_states=3)
+        with pytest.raises(ValueError, match="at least 1"):
+            det.fit(X, n_restarts=0)
+        assert not det.is_fitted
 
     def test_state_sorting_by_volatility(self):
         """States are sorted so state 0 has lowest variance."""

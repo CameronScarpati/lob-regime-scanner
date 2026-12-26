@@ -23,7 +23,7 @@ make test
 ## Lint and format
 
 ```bash
-make lint      # ruff check
+make lint      # ruff check, then mypy
 make format    # ruff format, then ruff check --fix
 ```
 

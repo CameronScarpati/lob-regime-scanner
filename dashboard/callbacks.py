@@ -5,6 +5,7 @@ Handles time-range selection via DMC components.
 
 from __future__ import annotations
 
+import plotly.graph_objects as go
 from dash import Dash, Input, Output
 
 from dashboard.components.depth_surface import create_depth_surface_figure
@@ -43,7 +44,7 @@ def register_callbacks(app: Dash, data: dict | None = None) -> None:
             Input("time-range-slider", "value"),
         ],
     )
-    def update_panels(time_range):
+    def update_panels(time_range: list[int]) -> tuple[go.Figure, go.Figure, go.Figure, go.Figure]:
         snapshots = _data["snapshots"]
         features = _data["features"]
         hmm = _data["hmm"]

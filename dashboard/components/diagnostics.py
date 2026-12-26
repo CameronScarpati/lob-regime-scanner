@@ -104,7 +104,7 @@ def create_diagnostics_figure(
             f"{REGIME_NAMES[regime_id]} {mean:.4f}</span>"
             for regime_id, mean in kyle_means.items()
         )
-        subplot_titles = (
+        subplot_titles: tuple[str, ...] = (
             vpin_title,
             "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)",
             f"Kyle's \u03bb  (mean: {means})",

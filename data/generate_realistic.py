@@ -18,6 +18,7 @@ import gzip
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -75,7 +76,7 @@ def _build_csv_header(n_levels: int) -> str:
 
 def _format_snapshot_row(
     ts_us: int,
-    local_ts_us: int,
+    local_ts_us: int | np.integer,
     asks: list[tuple[float, float]],
     bids: list[tuple[float, float]],
 ) -> str:
@@ -174,7 +175,7 @@ def generate_realistic_data(
     Raises:
         ValueError: If n_days is more than the three days described above.
     """
-    day_configs = [
+    day_configs: list[dict[str, Any]] = [
         {"volatility": 0.000015, "drift": 0.0, "cascade_start_hour": None},
         {"volatility": 0.00002, "drift": 0.0, "cascade_start_hour": 14, "cascade_duration_min": 45},
         {"volatility": 0.000025, "drift": 0.0, "cascade_start_hour": None},

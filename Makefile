@@ -20,6 +20,7 @@ test:
 
 lint:
 	$(VENV)/bin/ruff check src/ dashboard/ data/ tests/ benchmarks/ scripts/
+	$(VENV)/bin/mypy
 
 format:
 	$(VENV)/bin/ruff format src/ dashboard/ data/ tests/ benchmarks/ scripts/

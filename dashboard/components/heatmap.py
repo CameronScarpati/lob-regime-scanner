@@ -108,7 +108,8 @@ def create_heatmap_figure(
                 opacity=0.75,
                 name=REGIME_NAMES[regime_id],
                 showlegend=True,
-                text=np.where(mask, REGIME_NAMES[regime_id], None),
+                # numpy declares no type for a choice between a string and None
+                text=np.where(mask, REGIME_NAMES[regime_id], None),  # type: ignore[call-overload]
                 hoverinfo="text",
             ),
             row=1,

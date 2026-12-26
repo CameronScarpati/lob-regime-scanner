@@ -6,10 +6,42 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check src/ dashboard/ data/ tests/ benchmarks/ scripts/
+
+      - name: Check formatting
+        run: ruff format --check src/ dashboard/ data/ tests/ benchmarks/ scripts/
+
+      - name: Check types
+        run: mypy
+
   test:
+    needs: lint
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
 
@@ -20,6 +52,8 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -28,12 +62,6 @@ jobs:
 
       - name: Check that the C++ engine was built
         run: python -c "from src.cpp import CPP_AVAILABLE; raise SystemExit(not CPP_AVAILABLE)"
-
-      - name: Lint
-        run: ruff check src/ dashboard/ data/ tests/ benchmarks/ scripts/
-
-      - name: Check formatting
-        run: ruff format --check src/ dashboard/ data/ tests/ benchmarks/ scripts/
 
       - name: Run tests
         run: pytest tests/ -v

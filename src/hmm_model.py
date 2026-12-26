@@ -195,11 +195,13 @@ class RegimeDetector:
         Raises
         ------
         ValueError
-            If a feature is missing or infinite, if the covariance type is
-            "full" or "tied" and a column is constant or a linear combination
-            of others, or if every restart is skipped.  The detector then keeps
-            the model of an earlier fit.
+            If ``n_restarts`` is below 1, if a feature is missing or infinite,
+            if the covariance type is "full" or "tied" and a column is constant
+            or a linear combination of others, or if every restart is skipped.
+            The detector then keeps the model of an earlier fit.
         """
+        if n_restarts < 1:
+            raise ValueError(f"n_restarts must be at least 1, got {n_restarts}.")
         raw = self._to_array(X, scale=False)
         _require_finite(raw)
         # Standardize features to improve numerical conditioning
@@ -408,6 +410,8 @@ class RegimeDetector:
 
     def bic(self, X: pd.DataFrame | np.ndarray) -> float:
         """Bayesian Information Criterion."""
+        if not self._fitted:
+            raise RuntimeError("Model has not been fitted. Call fit() first.")
         arr = self._to_array(X)
         n_samples, n_features = arr.shape
         n_params = self._count_params(n_features)
@@ -416,6 +420,8 @@ class RegimeDetector:
 
     def aic(self, X: pd.DataFrame | np.ndarray) -> float:
         """Akaike Information Criterion."""
+        if not self._fitted:
+            raise RuntimeError("Model has not been fitted. Call fit() first.")
         arr = self._to_array(X)
         n_features = arr.shape[1]
         n_params = self._count_params(n_features)

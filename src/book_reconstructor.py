@@ -239,7 +239,7 @@ def _reconstruct_cpp(
     keys = list(result_dict.keys())
     snapshots = []
     for i in range(n_rows):
-        row = {}
+        row: dict[str, float] = {}
         for k in keys:
             val = result_dict[k][i]
             if k == "timestamp":

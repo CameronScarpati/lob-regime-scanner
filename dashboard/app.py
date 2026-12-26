@@ -19,6 +19,7 @@ import sys
 import dash_mantine_components as dmc
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 from dash import Dash, _dash_renderer, dcc
 
 from dashboard._constants import (
@@ -48,7 +49,9 @@ _dash_renderer._set_react_version("19.2.4")
 # ---------------------------------------------------------------------------
 
 
-def _make_panel(title: str, description: str, graph_id: str, figure, config: dict):
+def _make_panel(
+    title: str, description: str, graph_id: str, figure: go.Figure, config: dcc.Graph.Config
+) -> dmc.Paper:
     """Build a single chart panel with DMC Paper + title + dcc.Graph."""
     return dmc.Paper(
         radius="md",
@@ -69,7 +72,7 @@ def _make_panel(title: str, description: str, graph_id: str, figure, config: dic
     )
 
 
-def _make_stat_item(label: str, value: str, color: str = "dimmed"):
+def _make_stat_item(label: str, value: str, color: str = "dimmed") -> dmc.Stack:
     """Build a single statistic display for the summary bar."""
     return dmc.Stack(
         gap=0,
@@ -113,7 +116,7 @@ def _compute_regime_durations(states: np.ndarray) -> dict[int, float]:
             current = s
             length = 1
     durations[int(current)].append(length)
-    return {k: (np.mean(v) if v else 0.0) for k, v in durations.items()}
+    return {k: (np.mean(v) if v else 0.0) for k, v in durations.items()}  # type: ignore[misc]  # numpy before 2.5 types np.mean as floating, not as a float
 
 
 # ---------------------------------------------------------------------------
