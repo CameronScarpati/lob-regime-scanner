@@ -7,6 +7,10 @@ from `data/generate_realistic.py`. Every figure below is printed by:
 python scripts/reproduce_results.py
 ```
 
+The script generates its own data in a temporary folder. To see the same run in
+the dashboard, `data/raw` must hold the files of one run of the generator and no
+others.
+
 The run uses one parameter set, the repository defaults, with no parameter
 search. The last 30% of bars is held out of the feature scaler, the VPIN bucket
 size, the HMM fit and the choice of restart. The data is a single simulated
@@ -24,16 +28,20 @@ interpretability: three states map onto a calm / directional / stressed reading
 of the order book. K = 3 is a modeling choice, not a claim that three is optimal
 on any particular dataset.
 
-All ten random restarts converge, in 9 to 32 iterations.
+The model is fitted on the 36,137 training bars that have every feature. The
+first 151 of the 36,288 lack a full enough window for Kyle's lambda or the return
+autocorrelation.
+
+All ten random restarts converge, in 7 to 33 iterations.
 They do not all reach the same solution:
 
-- Seven of the ten reach one optimum, with log-likelihood -250385.36.
-- One restart, seed 46, reaches a higher training log-likelihood, -250262.89, and
-  is the one the pipeline keeps. No other restart finds it. The seven give the
-  same label as this one on 98.45% of bars.
-- Two restarts stop at worse solutions: seed 43 at -257564.52 and seed 42 at
-  -287131.63. Even after their states are renamed to match as well as possible,
-  they agree with the selected fit on 92.78% and 57.81% of bars.
+- Eight of the ten reach one optimum, with log-likelihood -245757.67.
+- One restart, seed 42, reaches a higher training log-likelihood, -245326.04, and
+  is the one the pipeline keeps. No other restart finds it. The eight give the
+  same label as this one on 97.22% of bars.
+- One restart, seed 45, stops at a worse solution, -249881.34. After its states
+  are renamed to match as well as possible, it agrees with the selected fit on
+  94.49% of bars.
 
 ---
 
@@ -45,18 +53,19 @@ the order is the only thing the sort guarantees. Means by regime:
 
 | Segment | Regime | Bars | Spread (bps) | 60-bar volatility | OFI | Lag-1 autocorrelation |
 |---------|--------|-----:|-------------:|------------------:|----:|----------------------:|
-| In-sample | Quiet | 15720 | 0.0255 | 0.000260 | +0.060 | -0.0125 |
-| In-sample | Trending | 19481 | 0.0260 | 0.000343 | +0.011 | +0.0018 |
-| In-sample | Toxic | 1087 | 0.0269 | 0.001076 | -0.675 | +0.1311 |
+| In-sample | Quiet | 15779 | 0.0255 | 0.000260 | +0.068 | -0.0126 |
+| In-sample | Trending | 19209 | 0.0260 | 0.000342 | +0.012 | +0.0010 |
+| In-sample | Toxic | 1300 | 0.0269 | 0.000966 | -0.657 | +0.1233 |
 | Held-out | Quiet | 0 | | | | |
-| Held-out | Trending | 14540 | 0.0265 | 0.000426 | +0.032 | -0.0044 |
-| Held-out | Toxic | 1012 | 0.0263 | 0.000473 | +0.293 | +0.0438 |
+| Held-out | Trending | 13929 | 0.0265 | 0.000425 | +0.035 | -0.0055 |
+| Held-out | Toxic | 1623 | 0.0268 | 0.000463 | +0.165 | +0.0353 |
 
 - **Volatility** rises from Quiet to Trending to Toxic in-sample, and from
   Trending to Toxic held-out.
-- **Spread** rises in the same order in-sample and does not widen in Toxic
-  held-out. The generator draws the spread from one distribution at every step,
-  whatever the volatility.
+- **Spread** in basis points rises in the same order in both segments. That is an
+  effect of the price level: the generator draws the spread in dollars from one
+  distribution, so it is about 0.25 dollars in every regime. In basis points it
+  rises because the price falls from about 98,000 to 94,000 on the second day.
 - **Return autocorrelation** is close to zero in Trending, so that state shows no
   momentum signature. It is positive in Toxic in both segments, so that state
   shows no mean-reversion signature.
@@ -74,10 +83,10 @@ rolling price-impact estimate) are two of the features the model is fitted on.
 | Segment | Regime | VPIN | Kyle's lambda |
 |---------|--------|-----:|--------------:|
 | In-sample | Quiet | 0.3005 | 1.471 |
-| In-sample | Trending | 0.3215 | 1.891 |
-| In-sample | Toxic | 0.3243 | 5.212 |
-| Held-out | Trending | 0.3120 | 2.316 |
-| Held-out | Toxic | 0.3234 | 2.462 |
+| In-sample | Trending | 0.3215 | 1.904 |
+| In-sample | Toxic | 0.3247 | 4.718 |
+| Held-out | Trending | 0.3116 | 2.310 |
+| Held-out | Toxic | 0.3230 | 2.453 |
 
 Both are higher in Toxic than in the other states in each segment. Two caveats:
 
@@ -91,12 +100,12 @@ Both are higher in Toxic than in the other states in each segment. Two caveats:
 ## 4. Regime Transition Dynamics
 
 The fitted transition matrix is strongly diagonal: the per-bar probability of
-staying is 0.99974 for Quiet, 0.99955 for Trending and 0.99558 for Toxic.
+staying is 0.99981 for Quiet, 0.99948 for Trending and 0.99468 for Toxic.
 
 | Segment | Quiet mean run (s) | Trending mean run (s) | Toxic mean run (s) |
 |---------|-------------------:|----------------------:|-------------------:|
-| In-sample | 11229 | 5730 | 604 |
-| Held-out | none | 1484 | 105 |
+| In-sample | 19724 | 5055 | 464 |
+| Held-out | none | 1741 | 208 |
 
 Quiet is the most persistent state in-sample. Runs are shorter in the held-out
 segment for both states that appear there.
@@ -107,8 +116,8 @@ segment for both states that appear there.
 
 A deliberately simple regime-conditional rule is included: while flat, enter on
 any Trending bar in the order-flow direction, unless the bar before was Toxic or
-a cooldown is running, and flatten on Toxic detection. It is a visualization aid,
-not a strategy.
+a cooldown is running, and close on Toxic or Quiet, or once the trade has lost more
+than 0.002 net. It is a visualization aid, not a strategy.
 
 The backtest runs on causally decoded states (filtered, not smoothed; see
 methodology Section 2.3), applies next-bar execution, and charges a 5.5 bps fee
@@ -116,8 +125,8 @@ plus 0.5 bps slippage per side. PnL is in log-return units:
 
 | Segment | Trades | Gross | Costs | Net | Gross per trade (bps) | Gross t-statistic |
 |---------|-------:|------:|------:|----:|----------------------:|------------------:|
-| In-sample | 20 | -0.0046 | 0.0240 | -0.0286 | -2.30 | -0.75 |
-| Held-out | 31 | +0.0015 | 0.0372 | -0.0357 | +0.48 | +0.23 |
+| In-sample | 20 | -0.0045 | 0.0240 | -0.0285 | -2.25 | -0.74 |
+| Held-out | 31 | +0.0029 | 0.0372 | -0.0343 | +0.94 | +0.45 |
 
 The rule loses money after costs in both segments. Before costs, neither figure
 can be told apart from zero at the 5% level, so the positive held-out gross
