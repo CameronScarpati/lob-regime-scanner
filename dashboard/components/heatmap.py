@@ -54,7 +54,8 @@ def _build_volume_matrix(
                 price = prices[t, lvl]
                 if not np.isfinite(price):
                     continue  # the book holds fewer levels than this one
-                idx = int((price - p_min) / bin_width)
+                # The axis holds bin centers, so take the nearest one
+                idx = int(np.floor((price - p_min) / bin_width + 0.5))
                 if 0 <= idx < n_price_bins:
                     volume_matrix[idx, t] += vols[t, lvl]
 
@@ -191,7 +192,8 @@ def create_heatmap_figure(
                 ),
                 name="Large Trades",
                 showlegend=True,
-                hovertemplate=("Trade: $%{y:,.2f}<br>Size: %{marker.size:.1f}<extra></extra>"),
+                customdata=trade_sizes[large_mask],
+                hovertemplate=("Trade: $%{y:,.2f}<br>Size: %{customdata:.3f}<extra></extra>"),
             ),
             row=2,
             col=1,

@@ -2,6 +2,7 @@
 
 import numpy as np
 import plotly.graph_objects as go
+import plotly.io as pio
 import pytest
 
 from dashboard import app as app_mod
@@ -135,20 +136,43 @@ class TestHeatmapPanel:
     def data(self):
         return generate_all(n_timestamps=100)
 
-    def test_returns_figure(self, data):
-        fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
-        assert isinstance(fig, go.Figure)
+    def test_strip_marks_the_bars_of_each_regime(self, data):
+        states = data["hmm"]["states"]
+        fig = create_heatmap_figure(data["snapshots"], states)
+        for regime, name in REGIME_NAMES.items():
+            (strip,) = [trace for trace in fig.data if trace.name == name]
+            np.testing.assert_array_equal(strip.y, states == regime)
 
-    def test_has_traces(self, data):
+    def test_mid_price_line_is_the_mid_price(self, data):
         fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
-        # At least: 3 regime overlays + 1 heatmap + 1 mid-price + maybe trades
-        assert len(fig.data) >= 5
+        (line,) = [trace for trace in fig.data if trace.name == "Mid Price"]
+        np.testing.assert_array_equal(line.y, data["snapshots"]["mid_price"])
+
+    @pytest.mark.parametrize("side", ["bid", "ask"])
+    def test_an_order_is_drawn_at_its_price(self, side):
+        snapshots = generate_snapshots(n_timestamps=200)
+        # A steady mid keeps the best price of every row on the price axis
+        prices = [c for c in snapshots.columns if c.startswith(("bid_price_", "ask_price_"))]
+        snapshots[prices] = snapshots[prices].sub(snapshots["mid_price"] - 42_000.0, axis=0)
+        snapshots[f"{side}_qty_1"] = 1e6
+        price_axis, _, volume = _build_volume_matrix(snapshots)
+
+        drawn_at = price_axis[volume.argmax(axis=0)]
+
+        half_bin = (price_axis[1] - price_axis[0]) / 2
+        assert np.abs(drawn_at - snapshots[f"{side}_price_1"]).max() <= half_bin * (1 + 1e-9)
+
+    def test_hover_text_of_a_large_trade_gives_its_size(self, data):
+        fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
+        (trades,) = [trace for trace in fig.data if trace.name == "Large Trades"]
+        sizes = data["snapshots"]["last_trade_qty"]
+
+        np.testing.assert_array_equal(trades.customdata, sizes[sizes > np.percentile(sizes, 90)])
+        assert "%{customdata:.3f}" in trades.hovertemplate
 
     def test_dark_template(self, data):
         fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
-        assert fig.layout.template.layout.paper_bgcolor is not None or "plotly_dark" in str(
-            fig.layout.template
-        )
+        assert fig.layout.template == pio.templates["plotly_dark"]
 
 
 class TestRegimeProbsPanel:
