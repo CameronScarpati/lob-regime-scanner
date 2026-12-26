@@ -568,7 +568,12 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                 thumbToLabel="Last bar shown",
                                                 color="blue",
                                                 size="sm",
-                                                style={"flex": "1", "minWidth": "300px"},
+                                                # half of a dated mark label reaches past the track
+                                                style={
+                                                    "flex": "1",
+                                                    "minWidth": "300px",
+                                                    "marginRight": "20px",
+                                                },
                                             ),
                                         ],
                                     ),
