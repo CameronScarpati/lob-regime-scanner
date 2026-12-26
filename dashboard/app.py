@@ -15,7 +15,6 @@ import argparse
 import logging
 import os
 import sys
-from datetime import datetime
 
 import dash_mantine_components as dmc
 import numpy as np
@@ -123,10 +122,11 @@ def _compute_regime_durations(states: np.ndarray) -> dict[int, float]:
 
 
 def _date(text: str) -> str:
-    """Return *text* unchanged if it is an ISO date; argparse prints the error otherwise."""
+    """Return *text* unchanged if it is a date; argparse prints the error otherwise."""
     try:
-        datetime.fromisoformat(text)  # pandas alone reads "" as a missing date and "-1" as a year
-        pd.Timestamp(text)
+        moment = pd.Timestamp(text)
+        if pd.isna(moment) or moment.year < 1:  # pandas reads "" as missing and "-1" as a year
+            raise ValueError(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2025-01-31") from exc
     return text
@@ -280,7 +280,8 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         date_label += f" ({n_gaps} gap{'s' * (n_gaps > 1)}, cut from the charts)"
 
     # Prepare time-range slider marks
-    mark_format = "%H:%M:%S" if first.date() == last.date() else "%m-%d %H:%M"
+    dated_marks = first.date() != last.date()
+    mark_format = "%m-%d %H:%M" if dated_marks else "%H:%M:%S"
     n_points = len(timestamps)
     n_marks = 6
     mark_indices = np.linspace(0, n_points - 1, n_marks, dtype=int)
@@ -580,6 +581,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                 max=n_points - 1,
                                                 value=[0, n_points - 1],
                                                 marks=slider_marks,
+                                                className="dated-marks" if dated_marks else None,
                                                 step=1,
                                                 minRange=10,
                                                 thumbFromLabel="First bar shown",

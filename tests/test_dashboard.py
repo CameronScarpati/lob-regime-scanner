@@ -398,6 +398,12 @@ class TestAppCLI:
         assert args.start == "2025-01-01"
         assert args.end == "2025-01-14"
 
+    @pytest.mark.parametrize(
+        "text", ["2025/02/02", "2025-02", "Feb 2 2025", "2025-02-01 10:00 UTC"]
+    )
+    def test_other_common_forms_of_a_date_are_taken(self, text):
+        assert app_mod.parse_args(["--start", text]).start == text
+
     @pytest.mark.parametrize("option", ["--start", "--end"])
     @pytest.mark.parametrize("text", ["2025-02-30", "garbage", "", "NaT", "-1", "2025-W05-6"])
     def test_a_date_that_does_not_exist_is_refused_by_name(self, option, text, capsys):
@@ -528,8 +534,8 @@ class TestLabelsDescribeTheLoadedData:
 
 class TestDatesOfTheLoadedBars:
     @staticmethod
-    def _page(monkeypatch, start: str, missing: str = "0D") -> tuple[str, list[str]]:
-        """Header date and slider marks for 61 minutes from *start*, with other dates typed.
+    def _page(monkeypatch, start: str, missing: str = "0D") -> tuple[str, dmc.RangeSlider]:
+        """Header date and time slider for 61 minutes from *start*, with other dates typed.
 
         The bars from the 31st on come later by *missing*.
         """
@@ -547,19 +553,23 @@ class TestDatesOfTheLoadedBars:
             and group.children[0].children == "Date"
         ]
         (slider,) = [c for c in components if isinstance(c, dmc.RangeSlider)]
-        return date, [mark["label"] for mark in slider.marks]
+        return date, slider
 
     def test_one_day(self, monkeypatch):
-        date, marks = self._page(monkeypatch, "2025-02-01 09:00")
+        date, slider = self._page(monkeypatch, "2025-02-01 09:00")
         assert date == "2025-02-01 09:00 - 2025-02-01 10:00"
-        assert marks[0] == "09:00:00"
-        assert marks[-1] == "10:00:00"
+        assert slider.marks[0]["label"] == "09:00:00"
+        assert slider.marks[-1]["label"] == "10:00:00"
+        assert slider.className is None
 
     def test_two_days(self, monkeypatch):
-        date, marks = self._page(monkeypatch, "2025-02-01 23:30")
+        date, slider = self._page(monkeypatch, "2025-02-01 23:30")
         assert date == "2025-02-01 23:30 - 2025-02-02 00:30"
-        assert marks[0] == "02-01 23:30"
-        assert marks[-1] == "02-02 00:30"
+        assert slider.marks[0]["label"] == "02-01 23:30"
+        assert slider.marks[-1]["label"] == "02-02 00:30"
+        # On a phone the style sheet hides every second label of this class only
+        css = (Path(app_mod.__file__).parent / "assets" / "styles.css").read_text()
+        assert f".{slider.className} .mantine-RangeSlider-markWrapper:nth-child(even)" in css
 
     def test_a_missing_day_is_named(self, monkeypatch):
         date, _ = self._page(monkeypatch, "2025-02-01 09:00", missing="1D")
