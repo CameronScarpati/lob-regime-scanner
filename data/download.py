@@ -8,6 +8,7 @@ https://tardis.dev.
 
 import logging
 import os
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -279,7 +280,7 @@ if __name__ == "__main__":
     output_dir = Path(args.output_dir) if args.output_dir else None
     api_key = args.tardis_api_key or os.environ.get("TARDIS_API_KEY", "")
 
-    download(
+    saved = download(
         args.symbol,
         args.start,
         args.end,
@@ -288,3 +289,6 @@ if __name__ == "__main__":
         data_type=args.data_type,
         api_key=api_key,
     )
+    if not saved:
+        logger.error("No file was saved")
+        sys.exit(1)

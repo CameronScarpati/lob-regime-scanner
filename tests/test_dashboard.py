@@ -1,11 +1,24 @@
 """Tests for the Plotly Dash dashboard components, mock data, and pipeline."""
 
+import inspect
+import itertools
+import re
+import runpy
+import shutil
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import dash_mantine_components as dmc
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
+import plotly.io as pio
 import pytest
 
 from dashboard import app as app_mod
-from dashboard._constants import REGIME_COLORS, REGIME_NAMES
+from dashboard import pipeline
+from dashboard._constants import DEMO_NOTICE, REGIME_COLORS, REGIME_FILLS, REGIME_NAMES
 from dashboard._mock_data import (
     generate_all,
     generate_backtest_stats,
@@ -15,10 +28,15 @@ from dashboard._mock_data import (
     generate_snapshots,
     generate_transition_matrix,
 )
+from dashboard.callbacks import register_callbacks
 from dashboard.components.depth_surface import _build_depth_grid, create_depth_surface_figure
 from dashboard.components.diagnostics import create_diagnostics_figure
 from dashboard.components.heatmap import _build_volume_matrix, create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
+from dashboard.pipeline import run_pipeline
+from data import download as download_mod
+from src.backtest import run_backtest
+from src.features import compute_ofi_cks
 
 # ---------------------------------------------------------------------------
 # Mock data tests
@@ -135,20 +153,45 @@ class TestHeatmapPanel:
     def data(self):
         return generate_all(n_timestamps=100)
 
-    def test_returns_figure(self, data):
-        fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
-        assert isinstance(fig, go.Figure)
+    def test_strip_marks_the_bars_of_each_regime(self, data):
+        states = data["hmm"]["states"]
+        fig = create_heatmap_figure(data["snapshots"], states)
+        for regime, name in REGIME_NAMES.items():
+            (strip,) = [trace for trace in fig.data if trace.name == name]
+            np.testing.assert_array_equal(strip.y, states == regime)
+            assert list(strip.text) == [name if state == regime else None for state in states]
+            assert strip.hoverinfo == "text"
 
-    def test_has_traces(self, data):
+    def test_mid_price_line_is_the_mid_price(self, data):
         fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
-        # At least: 3 regime overlays + 1 heatmap + 1 mid-price + maybe trades
-        assert len(fig.data) >= 5
+        (line,) = [trace for trace in fig.data if trace.name == "Mid Price"]
+        np.testing.assert_array_equal(line.y, data["snapshots"]["mid_price"])
+
+    @pytest.mark.parametrize("side", ["bid", "ask"])
+    def test_an_order_is_drawn_at_its_price(self, side):
+        snapshots = generate_snapshots(n_timestamps=200)
+        # A steady mid keeps the best price of every row on the price axis
+        prices = [c for c in snapshots.columns if c.startswith(("bid_price_", "ask_price_"))]
+        snapshots[prices] = snapshots[prices].sub(snapshots["mid_price"] - 42_000.0, axis=0)
+        snapshots[f"{side}_qty_1"] = 1e6
+        price_axis, _, volume = _build_volume_matrix(snapshots)
+
+        drawn_at = price_axis[volume.argmax(axis=0)]
+
+        half_bin = (price_axis[1] - price_axis[0]) / 2
+        assert np.abs(drawn_at - snapshots[f"{side}_price_1"]).max() <= half_bin * (1 + 1e-9)
+
+    def test_hover_text_of_a_large_trade_gives_its_size(self, data):
+        fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
+        (trades,) = [trace for trace in fig.data if trace.name == "Large Trades"]
+        sizes = data["snapshots"]["last_trade_qty"]
+
+        np.testing.assert_array_equal(trades.customdata, sizes[sizes > np.percentile(sizes, 90)])
+        assert "%{customdata:.3f}" in trades.hovertemplate
 
     def test_dark_template(self, data):
         fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
-        assert fig.layout.template.layout.paper_bgcolor is not None or "plotly_dark" in str(
-            fig.layout.template
-        )
+        assert fig.layout.template == pio.templates["plotly_dark"]
 
 
 class TestRegimeProbsPanel:
@@ -173,6 +216,27 @@ class TestRegimeProbsPanel:
         # 3 stacked area traces + 1 heatmap for transition matrix
         assert len(fig.data) == 4
 
+    def test_each_band_is_the_probability_of_its_regime(self, data):
+        probs = data["hmm"]["state_probs"]
+        fig = create_regime_probs_figure(
+            data["features"]["timestamp"].values, probs, data["hmm"]["transition_matrix"]
+        )
+        for regime, name in REGIME_NAMES.items():
+            (band,) = [trace for trace in fig.data if trace.name == name]
+            np.testing.assert_array_equal(band.y, probs[:, regime])
+
+    def test_transition_labels_keep_five_decimals(self, data):
+        matrix = np.array(
+            [[0.99962, 0.00038, 0.0], [0.00021, 0.99957, 0.00022], [0, 0.0004, 0.9996]]
+        )
+        fig = create_regime_probs_figure(
+            data["features"]["timestamp"].values, data["hmm"]["state_probs"], matrix
+        )
+        cells = fig.data[-1]
+
+        np.testing.assert_allclose(np.array(cells.text, dtype=float), matrix, atol=0.000005)
+        assert "%{z:.5f}" in cells.hovertemplate
+
 
 class TestDepthSurfacePanel:
     @pytest.fixture()
@@ -187,6 +251,19 @@ class TestDepthSurfacePanel:
         fig = create_depth_surface_figure(data["snapshots"], data["hmm"]["states"])
         assert len(fig.data) == 1
         assert isinstance(fig.data[0], go.Surface)
+
+    def test_time_axis_shows_the_times_of_the_thinned_rows(self):
+        snapshots = generate_snapshots(n_timestamps=1000, freq="100ms")
+        fig = create_depth_surface_figure(snapshots, np.zeros(1000, dtype=int))
+        shown = pd.DatetimeIndex(list(fig.data[0].y))
+        axis = fig.layout.scene.yaxis
+
+        assert shown.equals(pd.DatetimeIndex(snapshots["timestamp"].iloc[::5]))
+        assert axis.type == "category"
+        assert len(axis.tickvals) == 6
+        assert list(axis.ticktext) == [
+            pd.Timestamp(value).strftime("%m-%d %H:%M") for value in axis.tickvals
+        ]
 
 
 class TestDiagnosticsPanel:
@@ -212,6 +289,66 @@ class TestDiagnosticsPanel:
         fig = create_diagnostics_figure(features, data["hmm"]["states"], data["cumulative_pnl"])
         # VPIN + OFI + Spread + PnL = 4 scatter traces
         assert len(fig.data) == 4
+
+    @staticmethod
+    def _backgrounds(n_segments: int) -> list:
+        data = generate_all(n_timestamps=2 * n_segments)
+        states = np.repeat(np.arange(n_segments) % 3, 2)
+        fig = create_diagnostics_figure(data["features"], states, data["cumulative_pnl"])
+        return [shape for shape in fig.layout.shapes if shape.type == "rect"]
+
+    def test_every_regime_segment_is_shaded_in_every_subplot(self):
+        rectangles = self._backgrounds(129)
+        axes = [rectangle.xref for rectangle in rectangles]
+        colors = [rectangle.fillcolor for rectangle in rectangles if rectangle.xref == "x3"]
+
+        assert {axis: axes.count(axis) for axis in axes} == dict.fromkeys(
+            ["x", "x2", "x3", "x4", "x5"], 129
+        )
+        assert colors == [REGIME_COLORS[segment % 3] for segment in range(129)]
+
+    def test_shading_stops_above_a_thousand_segments(self):
+        assert len(self._backgrounds(1000)) == 5000
+        assert self._backgrounds(1001) == []
+
+
+# ---------------------------------------------------------------------------
+# Dates without data
+# ---------------------------------------------------------------------------
+
+
+def _time_axes(data: dict) -> list:
+    """The time axes of the three figures that are drawn over time."""
+    states, timestamps = data["hmm"]["states"], data["features"]["timestamp"].values
+    heatmap = create_heatmap_figure(data["snapshots"], states)
+    probs = create_regime_probs_figure(
+        timestamps, data["hmm"]["state_probs"], data["hmm"]["transition_matrix"]
+    )
+    diagnostics = create_diagnostics_figure(data["features"], states, data["cumulative_pnl"])
+    axes = [*heatmap.select_xaxes(), *probs.select_xaxes(col=1), *diagnostics.select_xaxes()]
+    assert len(axes) == 8
+    return axes
+
+
+@pytest.mark.parametrize("n_bars", [200, 5000])
+def test_dates_without_data_are_cut_from_every_time_axis(n_bars):
+    data = generate_all(n_timestamps=n_bars, start="2025-01-01")
+    for frame in (data["snapshots"], data["features"]):
+        frame.loc[n_bars // 2 + 1 :, "timestamp"] += pd.Timedelta(days=31)
+    times = data["features"]["timestamp"]
+
+    for axis in _time_axes(data):
+        (gap,) = axis.rangebreaks
+        assert [pd.Timestamp(bound) for bound in gap.bounds] == [
+            times[n_bars // 2],
+            times[n_bars // 2 + 1],
+        ]
+
+
+def test_contiguous_days_have_no_axis_break():
+    data = generate_all(n_timestamps=200, start="2025-01-01 23:00", freq="1min")
+
+    assert all(not axis.rangebreaks for axis in _time_axes(data))
 
 
 # ---------------------------------------------------------------------------
@@ -289,6 +426,39 @@ class TestPipeline:
 
         assert issubclass(NoDataError, Exception)
 
+    @pytest.mark.parametrize("folder", [".", "missing"])
+    def test_the_suggested_download_command_runs(self, folder, tmp_path, monkeypatch):
+        monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path / folder)
+        with pytest.raises(pipeline.NoDataError) as error:
+            run_pipeline("ETHUSDT")
+        command = re.search(r"`python (.+?)`", str(error.value)).group(1).split()
+
+        # Run a copy: the script saves next to itself
+        script = tmp_path / command[0]
+        script.parent.mkdir()
+        shutil.copy(download_mod.__file__, script)
+        get = MagicMock(return_value=MagicMock(status_code=200, content=b"day"))
+        monkeypatch.setattr(download_mod.requests, "get", get)
+        monkeypatch.setattr(sys, "argv", command)
+        runpy.run_path(str(script), run_name="__main__")
+
+        (saved,) = (script.parent / "raw").iterdir()
+        assert saved.name == "bybit_book_snapshot_25_2024-01-01_ETHUSDT.csv.gz"
+
+    def test_fewer_snapshots_than_states_are_refused(self, raw_dir, write_rows, generated_rows):
+        write_rows(raw_dir, generated_rows.head(2))
+
+        with pytest.raises(pipeline.NoDataError, match="Only 2 snapshot"):
+            run_pipeline("BTCUSDT")
+
+    def test_sample_interval_is_passed_on_in_microseconds(self, monkeypatch):
+        run = MagicMock()
+        monkeypatch.setattr(pipeline, "run_pipeline", run)
+
+        app_mod.load_data(app_mod.parse_args(["--sample-interval", "250"]))
+
+        assert run.call_args.kwargs["sample_interval_us"] == 250_000
+
 
 # ---------------------------------------------------------------------------
 # Header and summary labels
@@ -340,6 +510,37 @@ class TestLabelsDescribeTheLoadedData:
         assert '"1000ms"' not in page
 
 
+class TestDatesOfTheLoadedBars:
+    @staticmethod
+    def _page(monkeypatch, start: str) -> tuple[str, list[str]]:
+        """Header date and slider marks for 61 minutes from *start*, with other dates typed."""
+        data = generate_all(n_timestamps=61, start=start, freq="1min")
+        monkeypatch.setattr(app_mod, "load_data", lambda args: data)
+        args = app_mod.parse_args(["--start", "2024-12-01", "--end", "2025-03-01"])
+        components = list(_components(app_mod.create_app(args).layout))
+        (date,) = [
+            group.children[1].children
+            for group in components
+            if isinstance(group, dmc.Group)
+            and isinstance(group.children[0], dmc.Badge)
+            and group.children[0].children == "Date"
+        ]
+        (slider,) = [c for c in components if isinstance(c, dmc.RangeSlider)]
+        return date, [mark["label"] for mark in slider.marks]
+
+    def test_one_day(self, monkeypatch):
+        date, marks = self._page(monkeypatch, "2025-02-01 09:00")
+        assert date == "2025-02-01 09:00 - 2025-02-01 10:00"
+        assert marks[0] == "09:00:00"
+        assert marks[-1] == "10:00:00"
+
+    def test_two_days(self, monkeypatch):
+        date, marks = self._page(monkeypatch, "2025-02-01 23:30")
+        assert date == "2025-02-01 23:30 - 2025-02-02 00:30"
+        assert marks[0] == "02-01 23:30"
+        assert marks[-1] == "02-02 00:30"
+
+
 class TestSourceTravelsWithTheFiles:
     def test_generated_files_are_marked_synthetic(self, tmp_path, monkeypatch):
         from data import generate_realistic
@@ -360,6 +561,108 @@ class TestReactVersion:
         assert "react@19." in page
         assert "react-dom@19." in page
         assert "react@18." not in page
+
+
+# ---------------------------------------------------------------------------
+# Panels after a move of the time slider
+# ---------------------------------------------------------------------------
+
+
+def _slider_callback(data: dict):
+    """Return the function that register_callbacks hands to Dash."""
+    registered = []
+
+    class StubApp:
+        def callback(self, outputs, inputs):
+            self.outputs = [output.component_id for output in outputs]
+            return registered.append
+
+    stub = StubApp()
+    register_callbacks(stub, data)
+    (update_panels,) = registered
+    return lambda time_range: dict(zip(stub.outputs, update_panels(time_range), strict=True))
+
+
+def _traces(fig: go.Figure) -> dict:
+    return {trace.name: trace for trace in fig.data}
+
+
+def test_every_panel_shows_the_bars_the_slider_selects():
+    data = generate_all(n_timestamps=300)
+    rows = slice(100, 201)
+    snapshots, features = data["snapshots"].iloc[rows], data["features"].iloc[rows]
+    states, probs = data["hmm"]["states"][rows], data["hmm"]["state_probs"][rows]
+    times = features["timestamp"].to_numpy()
+
+    panels = _slider_callback(data)([100, 200])
+
+    heatmap = _traces(panels["heatmap-panel"])
+    np.testing.assert_array_equal(heatmap["Mid Price"].x, times)
+    np.testing.assert_array_equal(heatmap["Mid Price"].y, snapshots["mid_price"])
+    bands = _traces(panels["regime-probs-panel"])
+    for regime, name in REGIME_NAMES.items():
+        np.testing.assert_array_equal(heatmap[name].y, states == regime)
+        np.testing.assert_array_equal(bands[name].x, times)
+        np.testing.assert_array_equal(bands[name].y, probs[:, regime])
+
+    (surface,) = panels["depth-surface-panel"].data
+    _, _, volume, _ = _build_depth_grid(snapshots)
+    np.testing.assert_array_equal(surface.z, volume)
+
+    diagnostics = _traces(panels["diagnostics-panel"])
+    shown = {
+        "VPIN": features["VPIN"],
+        "OFI": features["OFI_1"],
+        "\u03bb": features["kyle_lambda"],
+        "Spread": features["spread_bps"],
+        "Cum. PnL": data["cumulative_pnl"][rows],
+    }
+    assert diagnostics.keys() == shown.keys()
+    for name, values in shown.items():
+        np.testing.assert_array_equal(diagnostics[name].x, times)
+        np.testing.assert_array_equal(diagnostics[name].y, values)
+
+
+# ---------------------------------------------------------------------------
+# Start of the held-out part
+# ---------------------------------------------------------------------------
+
+
+def _held_out_lines(fig: go.Figure) -> list[pd.Timestamp]:
+    """Times of the labelled lines in the PnL subplot of a diagnostics figure."""
+    lines = [
+        pd.Timestamp(shape.x0)
+        for shape in fig.layout.shapes
+        if shape.type == "line" and shape.xref == "x5" and shape.x0 == shape.x1
+    ]
+    labels = [note.x for note in fig.layout.annotations if note.text == "held-out part"]
+    assert [pd.Timestamp(x) for x in labels] == lines
+    return lines
+
+
+def _diagnostics_figure(layout) -> go.Figure:
+    (graph,) = [c for c in _components(layout) if getattr(c, "id", None) == "diagnostics-panel"]
+    return graph.figure
+
+
+def test_a_walk_forward_page_marks_the_start_of_the_held_out_part(monkeypatch):
+    data = generate_all(n_timestamps=300)
+    data["backtest_stats"] = {"out_of_sample": {}, "split_index": 210, "train_frac": 0.7}
+    split_time = data["features"]["timestamp"][210]
+    monkeypatch.setattr(app_mod, "load_data", lambda _args: data)
+    layout = app_mod.create_app(app_mod.parse_args([])).layout
+    move_slider = _slider_callback(data)
+
+    assert _held_out_lines(_diagnostics_figure(layout)) == [split_time]
+    assert "average regime durations over all bars" in str(layout)
+    assert _held_out_lines(move_slider([100, 250])["diagnostics-panel"]) == [split_time]
+    assert _held_out_lines(move_slider([0, 150])["diagnostics-panel"]) == []
+
+
+def test_a_demo_page_marks_no_held_out_part():
+    layout = app_mod.create_app(app_mod.parse_args(["--demo"])).layout
+
+    assert _held_out_lines(_diagnostics_figure(layout)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -418,6 +721,153 @@ def test_regime_durations_are_in_seconds_for_five_second_bars(durations):
     shown, true_seconds = durations(5)
 
     assert shown == pytest.approx(true_seconds, abs=0.5)
+
+
+# ---------------------------------------------------------------------------
+# What the page says about its numbers
+# ---------------------------------------------------------------------------
+
+
+def _page_text(layout) -> str:
+    """Every piece of text on the page, one to a line."""
+    children = [getattr(component, "children", None) for component in _components(layout)]
+    pieces = [c if isinstance(c, list) else [c] for c in children]
+    return "\n".join(text for piece in pieces for text in piece if isinstance(text, str))
+
+
+@pytest.fixture
+def file_page(raw_dir, write_rows, generated_rows) -> str:
+    """Text of a page built from a file of a spot exchange."""
+    write_rows(raw_dir, generated_rows.head(300).assign(exchange="binance"), exchange="binance")
+    return _page_text(app_mod.create_app(app_mod.parse_args([])).layout)
+
+
+def test_the_demo_page_says_that_its_numbers_are_random():
+    page = _page_text(app_mod.create_app(app_mod.parse_args(["--demo"])).layout)
+
+    assert DEMO_NOTICE in page.splitlines()
+    assert "None (mock regimes)" in page
+    assert "Random numbers" in page
+    assert not re.search(r"GaussianHMM|Baum-Welch|covariance HMM|enter on Trending", page)
+
+
+def test_a_page_built_from_files_names_the_model_and_has_no_demo_notice(file_page):
+    assert DEMO_NOTICE not in file_page
+    assert "mock regimes" not in file_page
+    assert "GaussianHMM (K=3, diag cov)" in file_page
+    assert "Baum-Welch" in file_page
+
+
+def test_a_spot_symbol_is_not_called_a_perpetual(file_page):
+    assert "Tardis, binance (BTCUSDT)" in file_page
+    assert "BTCUSDT" in file_page.splitlines()
+    assert "Perp" not in file_page
+
+
+@pytest.mark.parametrize("train_frac", [0.7, None])
+def test_the_exit_rule_gives_the_loss_the_backtest_stops_at(monkeypatch, train_frac):
+    data = generate_all(n_timestamps=60)
+    data["backtest_stats"] = {}
+    if train_frac:
+        data["backtest_stats"] = {"out_of_sample": {}, "split_index": 42, "train_frac": train_frac}
+    monkeypatch.setattr(app_mod, "load_data", lambda _args: data)
+    page = _page_text(app_mod.create_app(app_mod.parse_args([])).layout)
+
+    losses = re.findall(
+        r"close on Toxic or Quiet, or once the trade has lost more than ([\d.]*\d) net", page
+    )
+
+    stop_loss = inspect.signature(run_backtest).parameters["stop_loss"].default
+    assert [float(loss) for loss in losses] == [stop_loss] * 2  # caption and diagnostics panel
+
+
+# ---------------------------------------------------------------------------
+# Readability
+# ---------------------------------------------------------------------------
+
+
+def _contrast(first: str, second: str) -> float:
+    """WCAG contrast ratio of two hex colors."""
+
+    def luminance(color: str) -> float:
+        channels = np.array([int(color[i : i + 2], 16) for i in (1, 3, 5)]) / 255
+        linear = np.where(
+            channels <= 0.04045, channels / 12.92, ((channels + 0.055) / 1.055) ** 2.4
+        )
+        return float(linear @ [0.2126, 0.7152, 0.0722])
+
+    dark, light = sorted([luminance(first), luminance(second)])
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.fixture(scope="module")
+def demo_app():
+    return app_mod.create_app(app_mod.parse_args(["--demo"]))
+
+
+@pytest.fixture(scope="module")
+def dark_shades(demo_app) -> list[str]:
+    """The "dark" colors of the page; Mantine paints cards in number 7."""
+    return demo_app.layout.theme["colors"]["dark"]
+
+
+def test_regime_colors_differ_in_lightness_and_stand_out_from_the_card(dark_shades):
+    for first, second in itertools.combinations(REGIME_COLORS.values(), 2):
+        assert _contrast(first, second) >= 1.3
+    for color in REGIME_COLORS.values():
+        assert _contrast(color, dark_shades[7]) >= 4.5
+
+
+def test_regime_fills_match_the_regime_colors():
+    for regime, color in REGIME_COLORS.items():
+        channels = ",".join(str(int(color[i : i + 2], 16)) for i in (1, 3, 5))
+        assert REGIME_FILLS[regime] == f"rgba({channels},0.10)"
+
+
+def test_small_text_stands_out_from_the_card(demo_app, dark_shades):
+    shades = {"dimmed": dark_shades[2]} | {f"dark.{i}": c for i, c in enumerate(dark_shades)}
+    colors = {
+        text.children: shades[text.c]
+        for text in _components(demo_app.layout)
+        if isinstance(text, dmc.Text) and text.c in shades and re.search(r"\w", text.children)
+    }
+    css = (Path(app_mod.__file__).parent / "assets" / "styles.css").read_text()
+    marks = re.search(r"markLabel \{[^}]*?color: (#\w{6})", css).group(1)
+
+    assert any("Kyle 1985" in text for text in colors)
+    assert min(_contrast(color, dark_shades[7]) for color in colors.values()) >= 4.5
+    assert _contrast(marks, dark_shades[7]) >= 4.5
+
+
+def test_the_slider_and_the_page_language_are_named_for_screen_readers(demo_app):
+    (slider,) = [c for c in _components(demo_app.layout) if isinstance(c, dmc.RangeSlider)]
+    page = demo_app.server.test_client().get("/").get_data(as_text=True)
+
+    assert slider.thumbFromLabel == "First bar shown"
+    assert slider.thumbToLabel == "Last bar shown"
+    assert '<html lang="en">' in page
+
+
+# ---------------------------------------------------------------------------
+# Order flow shown in the diagnostics panel
+# ---------------------------------------------------------------------------
+
+
+def test_the_order_flow_panel_shows_the_depth_one_flow_it_names(
+    raw_dir, write_rows, generated_rows
+):
+    write_rows(raw_dir, generated_rows.head(300))
+    result = run_pipeline("BTCUSDT", sample_interval_us=1_000_000)
+    fig = create_diagnostics_figure(
+        result["features"], result["hmm"]["states"], result["cumulative_pnl"]
+    )
+    flow = compute_ofi_cks(result["snapshots"], depths=[1])["ofi_cks_1"]
+
+    # The first bar has no earlier book to compare with
+    np.testing.assert_allclose(_traces(fig)["OFI"].y[1:], flow[1:])
+    assert "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)" in [
+        note.text for note in fig.layout.annotations
+    ]
 
 
 # ---------------------------------------------------------------------------

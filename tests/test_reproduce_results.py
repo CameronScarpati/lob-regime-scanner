@@ -105,3 +105,18 @@ def test_regime_table_keeps_the_segments_apart(script, capsys):
     ]
     assert rows[0][3:5] == ["10", "0.5000"]  # two 5 s bars; mean of 0 and 1
     assert rows[5][3:5] == ["20", "5.5000"]  # four 5 s bars; mean of 4 to 7
+
+
+def test_a_restart_is_fitted_on_the_training_rows_alone(script):
+    rng = np.random.default_rng(3)
+    split = 210
+    level = rng.choice([0.0, 4.0, 8.0], size=300)
+    features = pd.DataFrame({name: level + rng.normal(size=300) for name in ("a", "b")})
+    changed = features.copy()
+    changed.iloc[split:] *= 50
+
+    before, after = (script.fit_restart(frame, split, seed=42) for frame in (features, changed))
+
+    assert after["log_likelihood"] == before["log_likelihood"]
+    np.testing.assert_array_equal(after["states"][:split], before["states"][:split])
+    assert set(before["states"][:split]) == {0, 1, 2}

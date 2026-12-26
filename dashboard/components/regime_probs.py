@@ -14,6 +14,7 @@ from dashboard._constants import (
     REGIME_NAMES,
     XAXIS_STYLE,
 )
+from dashboard.components.time_axis import gap_breaks
 
 
 def create_regime_probs_figure(
@@ -61,8 +62,9 @@ def create_regime_probs_figure(
         )
 
     # --- Transition matrix heatmap ---
+    # Five decimals: with three, a stay probability of 0.9996 reads as certain
     state_labels = [REGIME_NAMES[i] for i in range(3)]
-    text_matrix = [[f"{transition_matrix[i, j]:.3f}" for j in range(3)] for i in range(3)]
+    text_matrix = [[f"{transition_matrix[i, j]:.5f}" for j in range(3)] for i in range(3)]
 
     # Clean monochrome colorscale for the matrix
     tm_colorscale = [
@@ -85,7 +87,7 @@ def create_regime_probs_figure(
             showscale=False,
             xgap=3,
             ygap=3,
-            hovertemplate=("From: %{y}<br>To: %{x}<br>P = %{z:.3f}<extra></extra>"),
+            hovertemplate=("From: %{y}<br>To: %{x}<br>P = %{z:.5f}<extra></extra>"),
         ),
         row=1,
         col=2,
@@ -100,6 +102,7 @@ def create_regime_probs_figure(
     )
     fig.update_xaxes(
         title_text="",
+        rangebreaks=gap_breaks(timestamps),
         row=1,
         col=1,
         **XAXIS_STYLE,

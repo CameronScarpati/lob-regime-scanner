@@ -20,10 +20,16 @@ import dash_mantine_components as dmc
 import numpy as np
 from dash import Dash, _dash_renderer, dcc
 
-from dashboard._constants import PANEL_DESCRIPTIONS, REGIME_COLORS, REGIME_NAMES
+from dashboard._constants import (
+    DEMO_NOTICE,
+    EXIT_RULE,
+    PANEL_DESCRIPTIONS,
+    REGIME_COLORS,
+    REGIME_NAMES,
+)
 from dashboard.callbacks import register_callbacks
 from dashboard.components.depth_surface import create_depth_surface_figure
-from dashboard.components.diagnostics import create_diagnostics_figure
+from dashboard.components.diagnostics import create_diagnostics_figure, held_out_start
 from dashboard.components.heatmap import create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
 from data.generate_realistic import SYNTHETIC_EXCHANGE
@@ -232,31 +238,36 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         feat["timestamp"].values, hmm["state_probs"], hmm["transition_matrix"]
     )
     init_depth = create_depth_surface_figure(snap, hmm["states"])
-    init_diag = create_diagnostics_figure(feat, hmm["states"], pnl)
+    init_diag = create_diagnostics_figure(feat, hmm["states"], pnl, held_out_start(feat, bt_stats))
 
-    # Determine data source label
+    # Determine source and model labels
+    methods = (
+        "OFI (Cont, Kukanov & Stoikov 2014) "
+        "\u00b7 VPIN (Easley, L\u00f3pez de Prado & O'Hara 2012) "
+        "\u00b7 Kyle's \u03bb (Kyle 1985)"
+    )
+    size_label = f"{len(feat):,} observations"
     if args.demo:
         source_label = "Mock / Synthetic"
+        model_label = "None (mock regimes)"
     else:
         source_label = _source_label(data.get("exchanges", []), args.symbol)
+        model_label = "GaussianHMM (K=3, diag cov)"
+        methods = f"Gaussian HMM (Baum-Welch EM) \u00b7 {methods}"
+        size_label = f"{size_label} \u00b7 3-state diagonal-covariance HMM"
 
-    date_label = ""
-    if args.start and args.end:
-        date_label = f"{args.start} - {args.end}"
-    elif args.start:
-        date_label = f"{args.start} - ..."
-    elif args.end:
-        date_label = f"... - {args.end}"
-    else:
-        date_label = "Full range"
+    # The loaded bars can cover less than the dates asked for
+    timestamps = feat["timestamp"]
+    first, last = timestamps.iloc[0], timestamps.iloc[-1]
+    date_label = f"{first:%Y-%m-%d %H:%M} - {last:%Y-%m-%d %H:%M}"
 
     # Prepare time-range slider marks
-    timestamps = feat["timestamp"]
+    mark_format = "%H:%M:%S" if first.date() == last.date() else "%m-%d %H:%M"
     n_points = len(timestamps)
     n_marks = 6
     mark_indices = np.linspace(0, n_points - 1, n_marks, dtype=int)
     slider_marks = [
-        {"value": int(idx), "label": str(timestamps.iloc[idx].strftime("%H:%M:%S"))}
+        {"value": int(idx), "label": str(timestamps.iloc[idx].strftime(mark_format))}
         for idx in mark_indices
     ]
 
@@ -278,25 +289,22 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     # so the caption must not claim cost-netting for them.
     is_synthetic = bool(bt_stats.get("synthetic", False))
     if is_synthetic:
-        bt_caption = (
-            "(Regime-conditional: enter on Trending in the OFI direction, "
-            "flatten on Toxic · synthetic demo data, no execution or cost "
-            "model · illustrative)"
-        )
+        bt_caption = "(Random numbers · no rule, no execution or cost model)"
         sharpe_label = "Sharpe (ann., demo)"
     elif is_walk_forward:
         train_pct = round(bt_stats.get("train_frac", 0.7) * 100)
         bt_caption = (
             "(Regime-conditional: enter on Trending in the OFI direction, "
-            f"flatten on Toxic · held-out {100 - train_pct}% after a "
+            f"{EXIT_RULE} · held-out {100 - train_pct}% after a "
             f"{train_pct}% walk-forward fit · next-bar execution, net of "
-            "fees and slippage · illustrative)"
+            "fees and slippage · average regime durations over all bars · "
+            "illustrative)"
         )
         sharpe_label = "Sharpe (OOS, net)"
     else:
         bt_caption = (
             "(Regime-conditional: enter on Trending in the OFI direction, "
-            "flatten on Toxic · in-sample · next-bar execution, net of fees "
+            f"{EXIT_RULE} · in-sample · next-bar execution, net of fees "
             "and slippage · illustrative)"
         )
         sharpe_label = "Sharpe (ann., net)"
@@ -307,6 +315,8 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
         title="LOB Regime Scanner",
         assets_folder=os.path.join(os.path.dirname(__file__), "assets"),
     )
+
+    dash_app.index_string = dash_app.index_string.replace("<html>", '<html lang="en">')
 
     dash_app.layout = dmc.MantineProvider(
         id="mantine-provider",
@@ -362,9 +372,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                     dmc.Badge(
                                                         "Instrument", size="xs", variant="light"
                                                     ),
-                                                    dmc.Text(
-                                                        f"{args.symbol} Perp", size="sm", c="dimmed"
-                                                    ),
+                                                    dmc.Text(args.symbol, size="sm", c="dimmed"),
                                                 ],
                                             ),
                                             dmc.Group(
@@ -379,7 +387,7 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                 children=[
                                                     dmc.Badge("Model", size="xs", variant="light"),
                                                     dmc.Text(
-                                                        "GaussianHMM (K=3, diag cov)",
+                                                        model_label,
                                                         size="sm",
                                                         c="dimmed",
                                                     ),
@@ -410,6 +418,8 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                 ],
                             ),
                         ),
+                        # -- Demo notice --
+                        *([dmc.Alert(DEMO_NOTICE, color="yellow", p="sm")] if args.demo else []),
                         # -- Strategy Performance Summary --
                         dmc.Paper(
                             radius="md",
@@ -554,9 +564,16 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                                 marks=slider_marks,
                                                 step=1,
                                                 minRange=10,
+                                                thumbFromLabel="First bar shown",
+                                                thumbToLabel="Last bar shown",
                                                 color="blue",
                                                 size="sm",
-                                                style={"flex": "1", "minWidth": "300px"},
+                                                # half of a dated mark label reaches past the track
+                                                style={
+                                                    "flex": "1",
+                                                    "minWidth": "300px",
+                                                    "marginRight": "20px",
+                                                },
                                             ),
                                         ],
                                     ),
@@ -633,18 +650,14 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
                                         ],
                                     ),
                                     dmc.Text(
-                                        "Gaussian HMM (Baum-Welch EM) "
-                                        "\u00b7 OFI (Cont, Kukanov & Stoikov 2014) "
-                                        "\u00b7 VPIN (Easley, L\u00f3pez de Prado & O'Hara 2012) "
-                                        "\u00b7 Kyle's \u03bb (Kyle 1985)",
+                                        methods,
                                         size="xs",
-                                        c="dark.3",
+                                        c="dimmed",
                                     ),
                                     dmc.Text(
-                                        f"{n_points:,} observations \u00b7 "
-                                        f"3-state diagonal-covariance HMM",
+                                        size_label,
                                         size="xs",
-                                        c="dark.3",
+                                        c="dimmed",
                                     ),
                                 ],
                             ),

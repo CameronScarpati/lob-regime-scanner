@@ -2,28 +2,37 @@
 
 REGIME_NAMES = {0: "Quiet", 1: "Trending", 2: "Toxic"}
 
-# Refined palette: softer, publication-friendly colours that remain
-# distinguishable on dark backgrounds and in print (colour-blind safe).
+# The regimes differ in lightness as well as in hue, so they stay apart for
+# readers who cannot tell red from green.
 REGIME_COLORS = {
-    0: "#4CAF82",  # muted sage green  (Quiet)
-    1: "#5C9CF5",  # soft cornflower   (Trending)
-    2: "#EF6C6C",  # muted coral red   (Toxic)
+    0: "#A8E6C1",  # pale mint green  (Quiet)
+    1: "#5C9CF5",  # soft cornflower  (Trending)
+    2: "#E05252",  # muted red        (Toxic)
 }
 
 # Semi-transparent fills for regime backgrounds
 REGIME_FILLS = {
-    0: "rgba(76,175,130,0.10)",
+    0: "rgba(168,230,193,0.10)",
     1: "rgba(92,156,245,0.10)",
-    2: "rgba(239,108,108,0.10)",
+    2: "rgba(224,82,82,0.10)",
 }
+
+# When the backtest closes a position (see src.backtest.run_backtest)
+EXIT_RULE = "close on Toxic or Quiet, or once the trade has lost more than 0.002 net"
+
+# Shown at the top of the page in demo mode only
+DEMO_NOTICE = (
+    "Demo: the regimes, features and P&L are random numbers; no model is "
+    "fitted and no rule is traded. The panel texts describe the real pipeline."
+)
 
 # ── Panel descriptions (educational) ──
 PANEL_DESCRIPTIONS = {
     "heatmap": (
         "Resting limit-order volume across price levels over time. "
         "Bright regions indicate liquidity clusters; the dotted line "
-        "tracks the mid-price. Diamond markers flag large trades "
-        "(top 10 percentile by size)."
+        "tracks the mid-price. In demo mode, diamond markers flag large "
+        "trades (top 10 percentile by size); snapshot files hold no trades."
     ),
     "regime_probs": (
         "Posterior state probabilities from a 3-state Gaussian HMM "
@@ -47,8 +56,8 @@ PANEL_DESCRIPTIONS = {
         "regime-aware strategy (see the Strategy Performance bar above for "
         "the execution and cost assumptions behind this run). "
         "While flat, the strategy enters in the OFI direction on any "
-        "Trending bar, except right after a Toxic bar or during a cooldown, "
-        "and flattens when a Toxic regime is detected. "
+        "Trending bar, except right after a Toxic bar or during a cooldown. "
+        f"Exit rule: {EXIT_RULE}. "
         "Coloured dotted lines show regime-conditional means."
     ),
 }

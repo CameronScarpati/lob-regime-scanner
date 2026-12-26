@@ -2,6 +2,8 @@
 
 import contextlib
 import errno
+import runpy
+import sys
 from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -269,3 +271,31 @@ def test_interrupted_download_is_fetched_again(tmp_path, requests_get, payload, 
     paths = download_mod.download("BTCUSDT", DAY, DAY, tmp_path / "raw")
 
     assert [path.read_bytes() for path in paths] == [payload]
+
+
+# ---------------------------------------------------------------------------
+# Exit status of the script
+# ---------------------------------------------------------------------------
+
+
+def _run_script(monkeypatch, output_dir: Path) -> None:
+    arguments = ["--start", DAY, "--end", DAY, "--output-dir", str(output_dir)]
+    monkeypatch.setattr(sys, "argv", ["download.py", *arguments])
+    runpy.run_path(download_mod.__file__, run_name="__main__")
+
+
+def test_the_script_fails_when_no_file_was_saved(tmp_path, monkeypatch):
+    refused = MagicMock(return_value=MagicMock(status_code=404))
+    monkeypatch.setattr(download_mod.requests, "get", refused)
+
+    with pytest.raises(SystemExit) as stop:
+        _run_script(monkeypatch, tmp_path)
+
+    assert stop.value.code == 1
+
+
+def test_the_script_succeeds_when_a_file_was_saved(tmp_path, requests_get):
+    with pytest.MonkeyPatch.context() as patch:
+        _run_script(patch, tmp_path / "raw")
+
+    assert len(list((tmp_path / "raw").iterdir())) == 1

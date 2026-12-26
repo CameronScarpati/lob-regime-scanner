@@ -29,10 +29,11 @@ def _build_depth_grid(
     snapshots: pd.DataFrame,
     n_levels: int = 10,
     n_time_samples: int = 200,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[pd.DatetimeIndex, np.ndarray, np.ndarray, np.ndarray]:
     """Build a unified volume grid and side indicator for coloring.
 
-    Returns (time_indices, price_offsets, volume_grid, side_grid).
+    Returns (times, price_offsets, volume_grid, side_grid). times holds the
+    timestamps of the thinned rows.
     side_grid is -1 for bids, +1 for asks. A level missing from the book is NaN
     in its own cell only.
     """
@@ -66,8 +67,7 @@ def _build_depth_grid(
     sigma_t = max(0.6, n_t / 200)
     volume_grid = _smooth_present(volume_grid, sigma=[sigma_t, 0.4])
 
-    time_indices = np.arange(n_t)
-    return time_indices, price_offsets, volume_grid, side_grid
+    return pd.DatetimeIndex(sub["timestamp"]), price_offsets, volume_grid, side_grid
 
 
 def create_depth_surface_figure(
@@ -75,7 +75,11 @@ def create_depth_surface_figure(
     regimes: np.ndarray,
 ) -> go.Figure:
     """Create the 3-D order book depth surface."""
-    time_idx, price_offsets, vol_grid, side_grid = _build_depth_grid(snapshots)
+    times, price_offsets, vol_grid, side_grid = _build_depth_grid(snapshots)
+    # A 3-D axis has no breaks. As categories the rows stay evenly spaced, so
+    # dates without data take up no room.
+    time_labels = [str(time) for time in times]
+    ticks = np.unique(np.linspace(0, len(times) - 1, 6, dtype=int))
 
     # Hard two-tone colorscale: green for bids (-1), red for asks (+1)
     # No white/light middle — just a narrow transition
@@ -92,7 +96,7 @@ def create_depth_surface_figure(
     fig.add_trace(
         go.Surface(
             x=price_offsets,
-            y=time_idx,
+            y=time_labels,
             z=vol_grid,
             surfacecolor=side_grid,
             colorscale=colorscale,
@@ -126,7 +130,13 @@ def create_depth_surface_figure(
         margin=dict(l=0, r=0, t=8, b=0),
         scene=dict(
             xaxis=dict(title="\u2190 Bids | Asks \u2192", nticks=8, **_axis),
-            yaxis=dict(title="Time", nticks=6, **_axis),
+            yaxis=dict(
+                title="Time",
+                type="category",
+                tickvals=[time_labels[i] for i in ticks],
+                ticktext=[times[i].strftime("%m-%d %H:%M") for i in ticks],
+                **_axis,
+            ),
             zaxis=dict(title="Resting Volume", nticks=5, **_axis),
             camera=dict(
                 eye=dict(x=1.4, y=-1.6, z=0.7),

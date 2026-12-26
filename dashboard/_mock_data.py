@@ -63,15 +63,15 @@ def generate_snapshots(
     """
     timestamps = pd.date_range(start, periods=n_timestamps, freq=freq)
 
-    # Simulate a mid-price random walk with drift and volatility shifts
+    # Simulate a mid-price random walk with constant volatility
     returns = _RNG.normal(0, 0.0001, size=n_timestamps)
-    # Add a trend in the middle third
+    # Add an upward drift in the middle third
     trend_start = n_timestamps // 3
     trend_end = 2 * n_timestamps // 3
     returns[trend_start:trend_end] += 0.00005
     mid_price = 42000.0 * np.exp(np.cumsum(returns))
 
-    # Spread widens during volatile periods
+    # Spread widens with the size of the average return, so in the middle third
     kernel_len = min(60, n_timestamps)
     kernel = np.ones(kernel_len) / kernel_len
     smoothed = np.convolve(returns, kernel, mode="same")[:n_timestamps]
@@ -215,7 +215,7 @@ def generate_cumulative_pnl(
     n_timestamps: int = 3600,
     regimes: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Simulate cumulative PnL for the regime-conditional strategy."""
+    """Sum random steps whose mean and size depend on the regime. No rule is traded."""
     if regimes is None:
         tm = generate_transition_matrix()
         regimes = _generate_regime_sequence(n_timestamps, tm)

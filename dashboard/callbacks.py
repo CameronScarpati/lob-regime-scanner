@@ -8,7 +8,7 @@ from __future__ import annotations
 from dash import Dash, Input, Output
 
 from dashboard.components.depth_surface import create_depth_surface_figure
-from dashboard.components.diagnostics import create_diagnostics_figure
+from dashboard.components.diagnostics import create_diagnostics_figure, held_out_start
 from dashboard.components.heatmap import create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
 
@@ -30,6 +30,7 @@ def register_callbacks(app: Dash, data: dict | None = None) -> None:
         data = generate_all(n_timestamps=3600)
 
     _data = data
+    held_out_from = held_out_start(data["features"], data.get("backtest_stats", {}))
 
     @app.callback(
         [
@@ -69,6 +70,6 @@ def register_callbacks(app: Dash, data: dict | None = None) -> None:
         heatmap_fig = create_heatmap_figure(snapshots, states)
         regime_fig = create_regime_probs_figure(timestamps, probs, hmm["transition_matrix"])
         depth_fig = create_depth_surface_figure(snapshots, states)
-        diag_fig = create_diagnostics_figure(features, states, sliced_pnl)
+        diag_fig = create_diagnostics_figure(features, states, sliced_pnl, held_out_from)
 
         return heatmap_fig, regime_fig, depth_fig, diag_fig
