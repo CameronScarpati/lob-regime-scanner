@@ -139,7 +139,8 @@ def create_depth_surface_figure(
             ),
             zaxis=dict(title="Resting Volume", nticks=5, **_axis),
             camera=dict(
-                eye=dict(x=1.4, y=-1.6, z=0.7),
+                eye=dict(x=1.6, y=-1.85, z=0.8),
+                center=dict(x=0, y=0, z=-0.12),
                 up=dict(x=0, y=0, z=1),
             ),
             aspectmode="manual",
