@@ -451,10 +451,15 @@ def compute_return_autocorrelation(
     lags: list[int] | None = None,
     window: int = ZSCORE_WINDOW,
 ) -> pd.DataFrame:
-    """Rolling autocorrelation of one-row log returns at lags 1..10."""
+    """Rolling autocorrelation of one-row log returns at lags 1..10.
+
+    A row without a mid price keeps the last one, so the next price carries the
+    whole move.
+    """
     if lags is None:
         lags = AUTOCORR_LAGS
-    log_ret = np.log(df["mid_price"] / df["mid_price"].shift(1))
+    mid = df["mid_price"].ffill()
+    log_ret = np.log(mid / mid.shift(1))
     result = pd.DataFrame(index=df.index)
     for k in lags:
         shifted = log_ret.shift(k)

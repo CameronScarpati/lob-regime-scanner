@@ -744,6 +744,19 @@ def test_the_return_after_a_missing_mid_price_covers_the_whole_move():
     assert rvol.iloc[2] == pytest.approx(np.log(101 / 100))
 
 
+def test_a_missing_mid_price_keeps_the_last_one_in_the_autocorrelation():
+    moves = np.random.default_rng(0).normal(0, 0.001, 40)
+    held = pd.DataFrame({"mid_price": 100.0 * np.exp(np.cumsum(moves))})
+    held.loc[20, "mid_price"] = held["mid_price"][19]
+    missing = held.copy()
+    missing.loc[20, "mid_price"] = np.nan
+
+    pd.testing.assert_frame_equal(
+        compute_return_autocorrelation(missing, lags=[1, 2], window=10),
+        compute_return_autocorrelation(held, lags=[1, 2], window=10),
+    )
+
+
 def test_autocorrelation_of_returns_that_change_sign_on_every_row():
     returns = np.tile([0.01, -0.01], 20)
     df = pd.DataFrame({"mid_price": 100.0 * np.exp(np.cumsum(returns))})
