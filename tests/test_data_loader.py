@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import data_loader
 from src.book_reconstructor import reconstruct
 from src.data_loader import (
     GAP_SPACINGS,
@@ -527,3 +528,139 @@ def test_a_snapshot_with_an_empty_side_empties_that_side(tmp_path):
     last = reconstruct(load(path), 2)[-1]
 
     assert np.isnan(last["bid_price_1"])
+
+
+# ---------------------------------------------------------------------------
+# Every column of load_snapshots
+# ---------------------------------------------------------------------------
+
+
+def _write_book(path: Path, times: list[int], n_levels: int = 3, **changes: float) -> pd.DataFrame:
+    """Write a book that holds a different number in every price and amount column.
+
+    *changes* maps names such as ``asks_0_price`` to the value put in their place.
+    """
+    columns: dict[str, object] = {"timestamp": times, "local_timestamp": times}
+    for i in range(n_levels):
+        columns[f"asks[{i}].price"] = 101.0 + i
+        columns[f"asks[{i}].amount"] = 1.0 + i
+        columns[f"bids[{i}].price"] = 99.0 - i
+        columns[f"bids[{i}].amount"] = 11.0 + i
+    for name, value in changes.items():
+        side, level, field = name.split("_")
+        columns[f"{side}[{level}].{field}"] = value
+    book = pd.DataFrame(columns, index=range(len(times)))
+    book.to_csv(path, index=False)
+    return book
+
+
+@pytest.mark.parametrize("per_us", [1, 1000])
+def test_each_column_comes_from_its_own_column_of_the_file(tmp_path, per_us):
+    """The second case is the same file with its times in milliseconds."""
+    path = tmp_path / "book.csv"
+    _write_book(path, [FIRST_US // per_us])
+
+    row = load_snapshots(path, n_levels=3).iloc[0].to_dict()
+
+    assert row == {
+        "timestamp": FIRST_US,
+        "exchange": "",
+        "mid_price": 100.0,
+        "spread": 2.0,
+        **{"ask_price_1": 101.0, "ask_price_2": 102.0, "ask_price_3": 103.0},
+        **{"ask_qty_1": 1.0, "ask_qty_2": 2.0, "ask_qty_3": 3.0},
+        **{"bid_price_1": 99.0, "bid_price_2": 98.0, "bid_price_3": 97.0},
+        **{"bid_qty_1": 11.0, "bid_qty_2": 12.0, "bid_qty_3": 13.0},
+    }
+
+
+def test_both_loaders_leave_out_the_same_levels(tmp_path):
+    """Levels without a price or with an amount of 0 make room for the ones behind them."""
+    path = tmp_path / "book.csv"
+    _write_book(
+        path,
+        [FIRST_US],
+        n_levels=5,
+        asks_0_price=np.nan,
+        asks_2_amount=0.0,
+        bids_0_amount=0.0,
+        bids_1_amount=np.nan,
+        bids_3_price=np.nan,
+    )
+
+    direct = load_snapshots(path, n_levels=3).iloc[0]
+    (rebuilt,) = reconstruct(load(path), 3, use_cpp=False)
+
+    assert [direct[f"ask_price_{i}"] for i in (1, 2, 3)] == [102.0, 104.0, 105.0]
+    assert [direct[f"ask_qty_{i}"] for i in (1, 2, 3)] == [2.0, 4.0, 5.0]
+    assert [direct[f"bid_price_{i}"] for i in (1, 2)] == [97.0, 95.0]
+    assert np.isnan(direct["bid_price_3"]) and np.isnan(direct["bid_qty_3"])
+    expected = pd.Series(rebuilt)
+    pd.testing.assert_series_equal(direct[list(rebuilt)].astype(float), expected, check_names=False)
+
+
+@pytest.mark.parametrize("interval_us", [0, 3])
+def test_a_file_read_in_parts_gives_the_frame_of_one_read(tmp_path, monkeypatch, interval_us):
+    path = tmp_path / "book.csv"
+    times = [FIRST_US + offset for offset in (0, 1, 2, 3, 5, 6, 7, 8, 9, 20, 21)]
+    prices = np.arange(200.0, 211.0)
+    book = _write_book(path, times).assign(**{"asks[0].price": prices})
+    book.to_csv(path, index=False)
+    whole = load_snapshots(path, sample_interval_us=interval_us)
+
+    monkeypatch.setattr(data_loader, "CHUNK_ROWS", 2)
+    parts = load_snapshots(path, sample_interval_us=interval_us)
+
+    pd.testing.assert_frame_equal(parts, whole)
+    kept = [0, 3, 5, 8, 9] if interval_us else range(11)
+    assert (whole["timestamp"] - FIRST_US).tolist() == [times[i] - FIRST_US for i in kept]
+    assert whole["ask_price_1"].tolist() == [prices[i] for i in kept]
+
+
+# ---------------------------------------------------------------------------
+# Files of one date, ends in other time zones, files without rows
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("load_all", [load_directory, load_snapshots_directory])
+def test_two_files_of_one_date_are_refused(tmp_path, write_rows, five_rows, load_all):
+    path = write_rows(tmp_path, five_rows)
+    five_rows.to_csv(path.with_suffix(""), index=False)  # the same name without .gz
+
+    with pytest.raises(ValueError, match="more than one file for 2025-02-01"):
+        load_all(tmp_path, symbol="BTCUSDT")
+
+
+@pytest.mark.parametrize(
+    ("end", "limit"),
+    [
+        ("2025-02-02", "2025-02-03T00:00"),
+        ("2025-02-02T00:00+05:00", "2025-02-02T19:00"),
+        ("2025-02-02T00:00-05:00", "2025-02-03T05:00"),
+    ],
+)
+def test_an_end_date_loads_every_hour_of_its_day(tmp_path, write_rows, generated_rows, end, limit):
+    hours = pd.date_range("2025-02-01", periods=96, freq="h")
+    rows = generated_rows.head(96).assign(timestamp=hours.as_unit("us").asi8)
+    for day, part in rows.groupby(hours.strftime("%Y-%m-%d")):
+        write_rows(tmp_path, part, day=day)
+
+    frame = load_snapshots_directory(tmp_path, symbol="BTCUSDT", end=end)
+
+    loaded = set(pd.to_datetime(frame["timestamp"], unit="us"))
+    assert set(hours[hours < pd.Timestamp(limit)]) <= loaded
+
+
+def test_files_without_rows_give_an_empty_frame(tmp_path, write_rows, five_rows):
+    write_rows(tmp_path, five_rows.head(0), day="2025-02-01")
+    write_rows(tmp_path, five_rows.head(0), day="2025-02-02")
+
+    assert load_snapshots_directory(tmp_path, symbol="BTCUSDT").empty
+
+
+def test_a_file_without_rows_adds_nothing_to_a_full_one(tmp_path, write_rows, five_rows):
+    write_rows(tmp_path, five_rows)
+    alone = load_snapshots_directory(tmp_path, symbol="BTCUSDT")
+    write_rows(tmp_path, five_rows.head(0), day="2025-02-02")
+
+    pd.testing.assert_frame_equal(load_snapshots_directory(tmp_path, symbol="BTCUSDT"), alone)

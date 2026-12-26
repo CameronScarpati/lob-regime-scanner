@@ -29,6 +29,10 @@ DEFAULT_SAMPLE_INTERVAL_US = 1_000_000
 # data is missing between them (a date without a file, or a long outage).
 GAP_SPACINGS = 100
 
+# Rows read at a time. Each part is thinned as it is read, so a day file is
+# never held whole.
+CHUNK_ROWS = 10_000
+
 
 def bar_spacing_us(timestamps: np.ndarray, default_us: int) -> float:
     """Median spacing of the loaded bars, in microseconds.
@@ -74,6 +78,28 @@ def _require_levels(path: Path, ask_cols: list[str], bid_cols: list[str]) -> Non
             "Tardis book_snapshot files such as book_snapshot_25; incremental_book_L2 files "
             "hold single updates and cannot be loaded."
         )
+
+
+def _is_level(prices: np.ndarray, amounts: np.ndarray) -> np.ndarray:
+    """Mark the levels that hold an order: a finite price and an amount above 0."""
+    return np.isfinite(prices) & np.isfinite(amounts) & (amounts > 0)
+
+
+def _side_levels(df: pd.DataFrame, price_cols: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Prices and amounts of one side, a row per snapshot and the best level first.
+
+    Entries without an order are dropped and the levels behind them move up. The
+    places left at the end hold NaN.
+    """
+    prices = df[price_cols].to_numpy(dtype=np.float64)
+    amounts = df[[c.replace(".price", ".amount") for c in price_cols]].to_numpy(dtype=np.float64)
+    held = _is_level(prices, amounts)
+    order = np.argsort(~held, axis=1, kind="stable")
+    prices, amounts = (
+        np.take_along_axis(np.where(held, values, np.nan), order, axis=1)
+        for values in (prices, amounts)
+    )
+    return prices, amounts
 
 
 def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
@@ -160,7 +186,7 @@ def load(path: Path | str, max_rows: int | None = None) -> pd.DataFrame:
             qtys = df[acol].values.astype(np.float64)
 
             # Filter out NaN and zero-quantity levels
-            mask = np.isfinite(prices) & np.isfinite(qtys) & (qtys > 0)
+            mask = _is_level(prices, qtys)
             empty &= ~mask
             if mask.any():
                 frames.append(events(side, mask, prices[mask], qtys[mask]))
@@ -214,12 +240,20 @@ def parse_file_name(path: Path) -> FileName | None:
     return FileName(**match.groupdict()) if match else None
 
 
-def _utc_date(when: str) -> str:
+def _utc_date(when: str | pd.Timestamp) -> str:
     """ISO date of a date or time; one without a time zone is read as UTC."""
     moment = pd.Timestamp(when)
     if moment.tzinfo is not None:
         moment = moment.tz_convert("UTC")
     return moment.strftime("%Y-%m-%d")
+
+
+def _last_moment(end: str) -> pd.Timestamp:
+    """The last microsecond an end covers; a midnight stands for its whole day."""
+    moment = pd.Timestamp(end)
+    if moment == moment.normalize():
+        moment += pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+    return moment
 
 
 def find_files(
@@ -235,11 +269,12 @@ def find_files(
     date: they are kept when no symbol is asked for and left out otherwise.
 
     Files hold whole days, so only the dates of ``start`` and ``end`` count: a
-    time of day in either keeps the file of that day.
+    time of day in either keeps the file of that day. An end at midnight covers
+    its whole day in its own time zone, which can reach into the next UTC date.
     """
     directory = Path(directory)
     first = _utc_date(start) if start is not None else None
-    last = _utc_date(end) if end is not None else None
+    last = _utc_date(_last_moment(end)) if end is not None else None
     kept = []
     for path in sorted({*directory.glob("*.csv.gz"), *directory.glob("*.csv")}):
         name = parse_file_name(path)
@@ -263,10 +298,10 @@ def find_files(
 
 
 def _require_one_series(files: list[Path]) -> None:
-    """Raise ValueError unless all named files hold the same series.
+    """Raise ValueError unless all named files hold the same series, one file a date.
 
-    Files of two exchanges, data types or symbols overlap in time, and joining
-    them would interleave different books.
+    Files of two exchanges, data types or symbols overlap in time, as do two
+    files of one date, and joining them would interleave different books.
     """
     names = [name for name in map(parse_file_name, files) if name is not None]
     series = sorted({(name.exchange, name.data_type, name.symbol.upper()) for name in names})
@@ -275,6 +310,13 @@ def _require_one_series(files: list[Path]) -> None:
         raise ValueError(
             f"The files in {files[0].parent} hold more than one series: {found}. "
             "Keep the files of one exchange, data type and symbol there and move the others."
+        )
+    dates = [name.date for name in names]
+    repeated = sorted({date for date in dates if dates.count(date) > 1})
+    if repeated:
+        raise ValueError(
+            f"The files in {files[0].parent} hold more than one file for {', '.join(repeated)}. "
+            "Keep one file for each date there and move the others."
         )
 
 
@@ -296,7 +338,8 @@ def load_directory(
         Concatenated DataFrame from all matching files.
 
     Raises:
-        ValueError: If the files hold more than one exchange, data type or symbol.
+        ValueError: If the files hold more than one exchange, data type or symbol,
+            or two files are named for one date.
     """
     frames = []
     files = find_files(directory, symbol)
@@ -358,6 +401,10 @@ def load_snapshots(
             bid_price_1..N, bid_qty_1..N: float64
             ask_price_1..N, ask_qty_1..N: float64
 
+        A file level without a finite price or with an amount of 0 is left out
+        and the levels behind it move up, as in load(). Missing levels are NaN.
+        A file without rows gives an empty DataFrame.
+
     Raises:
         ValueError: If the file has no price levels in its columns, as an
             incremental_book_L2 file.
@@ -369,30 +416,41 @@ def load_snapshots(
         read_kwargs["nrows"] = max_rows
 
     logger.info("Reading %s ...", path.name)
-    df = pd.read_csv(path, **read_kwargs)
-    ask_price_cols, bid_price_cols = _detect_levels(df.columns.tolist())
-    _require_levels(path, ask_price_cols, bid_price_cols)
+    ask_price_cols: list[str] = []
+    bid_price_cols: list[str] = []
+    rows, times = [], []
+    last_kept = None
+    with pd.read_csv(path, chunksize=CHUNK_ROWS, **read_kwargs) as chunks:
+        for chunk in chunks:
+            if not ask_price_cols:
+                ask_price_cols, bid_price_cols = _detect_levels(chunk.columns.tolist())
+                _require_levels(path, ask_price_cols, bid_price_cols)
+            if chunk.empty:
+                continue
 
-    if df.empty:
+            # Timestamps
+            ts_col = "timestamp" if "timestamp" in chunk.columns else chunk.columns[0]
+            timestamps = chunk[ts_col].values.astype(np.int64)
+            if timestamps.max() < 1e15:
+                timestamps = timestamps * 1000
+
+            # Subsample: keep one row per interval, counted on from the last chunk
+            if sample_interval_us > 0:
+                keep = np.zeros(len(timestamps), dtype=bool)
+                for i, timestamp in enumerate(timestamps):
+                    if last_kept is None or timestamp - last_kept >= sample_interval_us:
+                        keep[i] = True
+                        last_kept = timestamp
+                chunk = chunk.loc[keep]
+                timestamps = timestamps[keep]
+            rows.append(chunk)
+            times.append(timestamps)
+
+    if not rows:
         return pd.DataFrame()
-
-    # Timestamps
-    ts_col = "timestamp" if "timestamp" in df.columns else df.columns[0]
-    timestamps = df[ts_col].values.astype(np.int64)
-    if timestamps.max() < 1e15:
-        timestamps = timestamps * 1000
-
-    # Subsample: keep one row per interval
-    if sample_interval_us > 0 and len(timestamps) > 1:
-        keep = np.zeros(len(timestamps), dtype=bool)
-        keep[0] = True
-        last_kept = timestamps[0]
-        for i in range(1, len(timestamps)):
-            if timestamps[i] - last_kept >= sample_interval_us:
-                keep[i] = True
-                last_kept = timestamps[i]
-        df = df.loc[keep].reset_index(drop=True)
-        timestamps = timestamps[keep]
+    df = pd.concat(rows, ignore_index=True)
+    timestamps = np.concatenate(times)
+    if sample_interval_us > 0:
         logger.info(
             "Subsampled to %d snapshots (interval=%d μs)",
             len(df),
@@ -407,16 +465,13 @@ def load_snapshots(
     result = pd.DataFrame({"timestamp": timestamps})
 
     # Extract price/qty arrays for top N levels
+    ask_p, ask_q = _side_levels(df, ask_price_cols)
+    bid_p, bid_q = _side_levels(df, bid_price_cols)
     for i in range(n_out):
-        ask_p = df[f"asks[{i}].price"].values.astype(np.float64)
-        ask_q = df[f"asks[{i}].amount"].values.astype(np.float64)
-        bid_p = df[f"bids[{i}].price"].values.astype(np.float64)
-        bid_q = df[f"bids[{i}].amount"].values.astype(np.float64)
-
-        result[f"ask_price_{i + 1}"] = ask_p
-        result[f"ask_qty_{i + 1}"] = ask_q
-        result[f"bid_price_{i + 1}"] = bid_p
-        result[f"bid_qty_{i + 1}"] = bid_q
+        result[f"ask_price_{i + 1}"] = ask_p[:, i]
+        result[f"ask_qty_{i + 1}"] = ask_q[:, i]
+        result[f"bid_price_{i + 1}"] = bid_p[:, i]
+        result[f"bid_qty_{i + 1}"] = bid_q[:, i]
 
     result["exchange"] = df["exchange"].values if "exchange" in df.columns else ""
 
@@ -457,11 +512,13 @@ def load_snapshots_directory(
         **kwargs: Passed to load_snapshots().
 
     Returns:
-        Concatenated snapshots DataFrame sorted by timestamp.
+        Concatenated snapshots DataFrame sorted by timestamp, empty if no file
+        holds a snapshot.
 
     Raises:
         ValueError: If the files hold more than one exchange, data type or symbol,
-            or a file has no price levels in its columns.
+            two files are named for one date, or a file has no price levels in
+            its columns.
     """
     files = find_files(directory, symbol, start, end)
 
@@ -472,9 +529,14 @@ def load_snapshots_directory(
 
     frames = []
     for f in files:
-        frames.append(
-            load_snapshots(f, n_levels=n_levels, sample_interval_us=sample_interval_us, **kwargs)
+        frame = load_snapshots(
+            f, n_levels=n_levels, sample_interval_us=sample_interval_us, **kwargs
         )
+        if not frame.empty:
+            frames.append(frame)
+    if not frames:
+        logger.warning("The data files in %s hold no snapshots", directory)
+        return pd.DataFrame()
 
     df = pd.concat(frames, ignore_index=True)
     df = df.sort_values("timestamp").reset_index(drop=True)
