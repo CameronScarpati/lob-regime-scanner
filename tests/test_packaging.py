@@ -4,6 +4,7 @@ import os
 import runpy
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -54,3 +55,21 @@ def test_build_succeeds_without_a_compiler(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert not list((tmp_path / "lib").rglob("_lob_cpp*"))
+
+
+def test_requirements_and_pyproject_name_the_same_lower_bounds():
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    needed = set(project["dependencies"])
+    optional = set(project["optional-dependencies"]["dev"])
+    listed = set((REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").split())
+
+    assert needed <= listed
+    assert listed <= needed | optional
+
+
+def test_the_licence_is_an_spdx_expression():
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+    assert project["license"] == "MIT"
+    # setuptools refuses a licence classifier beside the expression
+    assert not [c for c in project["classifiers"] if c.startswith("License ::")]
