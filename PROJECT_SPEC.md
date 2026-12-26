@@ -153,7 +153,7 @@ Use a Gaussian Hidden Markov Model with **3 states** representing:
 
 The number of states (3) is a starting point. Use BIC/AIC to evaluate 2, 3, 4, and 5 states.
 
-**Library:** `hmmlearn.GaussianHMM`
+**Library:** `hmmlearn.hmm.GaussianHMM`
 
 ```python
 from hmmlearn.hmm import GaussianHMM
@@ -357,8 +357,10 @@ Write a 2-3 page methodology document covering:
 ```
 numpy>=1.24
 pandas>=2.0
+scipy>=1.10
 plotly>=5.18
-dash>=2.14
+dash>=4.5
+dash-mantine-components>=3.0
 hmmlearn>=0.3
 scikit-learn>=1.3
 flowrisk>=0.2

@@ -158,7 +158,7 @@ python data/download.py --symbol BTCUSDT --start 2024-06-15 --end 2024-06-21 \
   --tardis-api-key YOUR_KEY
 ```
 
-Files are matched by the exact symbol in their name. Keep one exchange and data type per symbol in `data/raw/`: the pipeline stops with an error rather than join two order books into one series. Generated files are named `synthetic_...` and count as an exchange of their own, so pass `--start` and `--end` when they sit beside a download.
+Files are matched by the exact symbol in their name. Keep one exchange and data type per symbol in `data/raw/`: the pipeline stops with an error rather than join two order books into one series. Generated files are named `synthetic_...` and count as an exchange of their own, so pass `--start` and `--end` when they sit beside a download. Earlier versions of the generator gave its three files the names of Bybit downloads for 2025-02-01 to 2025-02-03 (`bybit_book_snapshot_25_2025-02-01_BTCUSDT.csv.gz` and so on): delete those before you generate again. The rows of a download start with `bybit,`, those of a generated file do not.
 
 <details>
 <summary><b>Download Options &amp; Supported Exchanges</b></summary>
@@ -236,6 +236,7 @@ lob-regime-scanner/
 │   ├── download.py                    Tardis.dev HTTP downloader
 │   └── generate_realistic.py          Synthetic data generator
 │
+├── scripts/                       Reproduces the figures of docs/results.md
 ├── benchmarks/                    C++ engine throughput benchmark (make bench)
 ├── notebooks/                     Analysis notebooks (4)
 ├── tests/                         pytest suite

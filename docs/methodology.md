@@ -16,7 +16,7 @@ OFI measures the net change in resting liquidity across the top levels of the li
 OFI_t^(d) = Σ_{i=1}^{d} [ ΔV^{bid}_{t,i} − ΔV^{ask}_{t,i} ]
 ```
 
-where `ΔV^{bid}_{t,i} = V^{bid}_{t,i} − V^{bid}_{t−1,i}` is the change in bid volume at price level *i* from the previous snapshot. A positive OFI indicates net buying pressure (bid liquidity increasing relative to ask liquidity); a negative OFI indicates selling pressure. This version captures net order-book pressure without price-move conditioning, and is kept for comparison and dashboard display.
+where `ΔV^{bid}_{t,i} = V^{bid}_{t,i} − V^{bid}_{t−1,i}` is the change in bid volume at price level *i* from the previous snapshot. A positive OFI indicates net buying pressure (bid liquidity increasing relative to ask liquidity); a negative OFI indicates selling pressure. This version captures net order-book pressure without price-move conditioning. It is kept for comparison; the dashboard plots the canonical version below.
 
 **Canonical Cont-Kukanov-Stoikov OFI** (`compute_ofi_cks`), which conditions each level's contribution on the direction of the price move at that level (Cont, Kukanov & Stoikov, 2014):
 

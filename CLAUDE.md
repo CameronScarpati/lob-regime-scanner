@@ -33,6 +33,7 @@ make format    # ruff format, then ruff check --fix
 - `src/cpp/`: C++17 order-book engine and pybind11 bindings, built by `setup.py`
 - `data/`: download and synthetic-data scripts; output goes in `data/raw/` (gitignored)
 - `dashboard/`: Plotly Dash app
+- `scripts/`: `reproduce_results.py` prints the figures of `docs/results.md`
 - `tests/`: pytest unit tests
 - `benchmarks/`: throughput benchmark for the C++ engine (`make bench`)
 - `notebooks/`: exploratory Jupyter notebooks

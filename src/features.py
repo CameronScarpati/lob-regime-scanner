@@ -609,7 +609,7 @@ def build_feature_matrix(
 # Curated subset of features for HMM regime detection.
 # Keeping this small avoids the curse of dimensionality with full-covariance HMMs.
 # ofi_cks_1 is the canonical price-conditioned OFI; the simple proxy (ofi_1)
-# is still computed for comparison and dashboard display.
+# is still computed for comparison.
 HMM_FEATURE_COLS = [
     "ofi_cks_1",
     "vpin",
