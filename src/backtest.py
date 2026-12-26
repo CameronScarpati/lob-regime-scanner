@@ -112,7 +112,8 @@ def run_backtest(
         Per-bar log returns, where ``returns[t]`` is the return realized
         over bar *t* (from *t-1* to *t*).
     ofi : ndarray of shape (n_samples,)
-        Order flow imbalance signal (sign determines direction).
+        Order flow imbalance signal (sign determines direction). Missing and
+        infinite values count as 0.
     quiet_state : int
         State label for Quiet regime.
     trending_state : int
@@ -162,7 +163,9 @@ def run_backtest(
     in_trade = False
     bars_since_exit = cooldown_bars  # start ready to trade
 
-    # Smooth OFI with EMA for reliable direction signal
+    # Smooth OFI with EMA for reliable direction signal. A missing or infinite
+    # value would stay in the average for good, so it counts as no flow.
+    ofi = np.nan_to_num(np.asarray(ofi, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     alpha = 2.0 / (ofi_smooth_window + 1)
     ofi_ema = np.zeros(n)
     ofi_ema[0] = ofi[0]

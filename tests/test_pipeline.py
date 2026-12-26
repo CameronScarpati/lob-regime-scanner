@@ -437,3 +437,41 @@ def test_a_start_and_end_time_cut_the_bars_inside_the_day(raw_dir, write_rows, g
     assert bars.min() >= start
     assert bars.max() <= end
     assert len(bars) == 300
+
+
+# ---------------------------------------------------------------------------
+# Held-out bars do not reach the fitted model
+# ---------------------------------------------------------------------------
+
+
+def test_held_out_sizes_change_nothing_in_the_training_segment(monkeypatch):
+    bars = _make_snapshots(1800)
+    split = int(1800 * 0.7)
+    changed = bars.copy()
+    sizes = [c for c in bars.columns if "_qty_" in c]
+    changed.loc[split:, sizes] *= 50
+    monkeypatch.setattr(pipeline_mod, "_find_data_files", lambda *a, **k: pipeline_mod.DATA_DIR)
+
+    results = []
+    for frame in (bars, changed):
+        monkeypatch.setattr(
+            pipeline_mod, "load_snapshots_directory", lambda *a, frame=frame, **k: frame.copy()
+        )
+        results.append(run_pipeline(sample_interval_us=1_000_000))
+    first, second = results
+
+    assert first["backtest_stats"]["split_index"] == split
+    np.testing.assert_array_equal(
+        first["features"]["VPIN"][:split], second["features"]["VPIN"][:split]
+    )
+    np.testing.assert_array_equal(
+        first["hmm"]["state_probs"][:split], second["hmm"]["state_probs"][:split]
+    )
+    np.testing.assert_array_equal(
+        first["hmm"]["transition_matrix"], second["hmm"]["transition_matrix"]
+    )
+
+    stats = first["backtest_stats"]
+    assert stats["n_trades"] > 0
+    # A round trip pays 6 bps on each side
+    assert stats["total_costs"] == pytest.approx(stats["n_trades"] * 2 * 6 / 1e4)

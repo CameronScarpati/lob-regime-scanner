@@ -85,6 +85,16 @@ class TestExecutionTiming:
         assert result.pnl[4] == 0.0
         assert result.total_pnl == pytest.approx(0.01 - 0.02)
 
+    @pytest.mark.parametrize("exit_state", [QUIET, TOXIC])
+    def test_nothing_is_earned_while_quiet_or_toxic_lasts(self, exit_state):
+        states = [QUIET, TRENDING, TRENDING] + [exit_state] * 4
+        result = _run(states, np.full(7, 0.01), np.ones(7))
+        np.testing.assert_allclose(result.pnl, [0, 0, 0.01, 0.01, 0, 0, 0])
+
+    def test_a_short_position_gains_on_falling_bars(self):
+        result = _run([QUIET, TRENDING, TRENDING, QUIET], [0, 0, -0.01, -0.01], -np.ones(4))
+        assert result.total_pnl_gross == pytest.approx(0.02)
+
 
 class TestTransactionCosts:
     def test_zero_cost_matches_gross(self):
@@ -312,3 +322,15 @@ class TestEntryRule:
         # No Quiet bar anywhere: entered on 1, stopped on 3, entered again on 6.
         assert np.flatnonzero(result.pnl).tolist() == [1, 3, 6, 9]
         assert result.n_trades == 2
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_an_order_flow_value_that_is_not_finite_counts_as_no_flow(value):
+    """Bar 3 is bad; the trade that opens on bar 6 still follows the flow after it."""
+    states = [QUIET] * 6 + [TRENDING] * 3
+    returns = [0.0] * 7 + [0.01] * 2
+    for sign in (1.0, -1.0):
+        ofi = np.full(9, sign)
+        ofi[3] = value
+        result = _run(states, returns, ofi, ofi_smooth_window=20, stop_loss=1.0)
+        assert result.total_pnl == pytest.approx(sign * 0.02)
