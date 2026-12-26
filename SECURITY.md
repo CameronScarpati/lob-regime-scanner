@@ -10,11 +10,12 @@
 
 If you discover a security issue in this project, please report it responsibly.
 
-**Please do NOT open a public GitHub issue for security problems.**
+**Please do NOT describe a security problem in a public GitHub issue.**
 
-Instead, email the maintainer directly at: **138163850+CameronScarpati@users.noreply.github.com**
+- If the repository's **Security** tab shows **Report a vulnerability**, use it. The report stays private.
+- If it does not, open an issue that says only that there is a security problem to report, without details. The maintainer will arrange a private way to send them.
 
-Include the following in your report:
+Include the following in the private report, never in the issue:
 
 - Description of the issue
 - Steps to reproduce (if applicable)

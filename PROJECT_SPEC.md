@@ -156,7 +156,7 @@ The number of states (3) is a starting point. Use BIC/AIC to evaluate 2, 3, 4, a
 **Library:** `hmmlearn.GaussianHMM`
 
 ```python
-from hmmlearn import GaussianHMM
+from hmmlearn.hmm import GaussianHMM
 
 model = GaussianHMM(
     n_components=3,  # number of hidden states
@@ -195,7 +195,7 @@ After decoding regimes, compute:
 
 Backtest a minimal strategy to check whether the detected regimes carry information about forward returns. (As built this became stricter than planned: causally decoded states, next-bar execution, and taker fees plus slippage, with headline numbers on a held-out segment. See `docs/methodology.md` Section 4.1.)
 - While flat, enter on any bar labeled Trending, in the direction of OFI, unless the bar before was Toxic or a cooldown is running
-- When the model detects Toxic/Stressed, flatten all positions
+- Close on Toxic or Quiet, or once the trade has lost more than 0.002 net
 - Compute Sharpe ratio, max drawdown, hit rate, and profit per trade
 - **Important:** this is NOT the point of the project: the regime detection and visualization are. The backtest is a validation that the detected regimes contain useful information. Keep it simple.
 
@@ -215,7 +215,7 @@ Backtest a minimal strategy to check whether the detected regimes carry informat
 Use **Plotly Dash** for the dashboard framework. It is Python-native (good for learning), produces professional interactive visualizations, and deploys easily.
 
 ```
-pip install dash plotly pandas numpy hmmlearn flowrisk pybind11
+pip install "dash>=4.5" "dash-mantine-components>=3.0" "scipy>=1.10" plotly pandas numpy hmmlearn flowrisk pybind11
 ```
 
 ### 4.2 Dashboard Layout: Four Synchronized Panels
@@ -268,7 +268,7 @@ A multi-row subplot with:
 
 ### 4.3 Interactivity
 
-- **Synchronized crosshairs:** hovering on any panel highlights the same timestamp on all panels
+- **Synchronized panels:** the plan was a crosshair marking the same timestamp on all panels. As built there is no crosshair; one time-range slider sets the range of all panels
 - **Date range slider:** allow selecting subsets of the data
 - **Regime filter buttons:** toggle individual regimes on/off to isolate their characteristics
 - **Play/pause animation:** ability to "replay" the order book evolution at adjustable speed
@@ -333,11 +333,11 @@ The README should include:
 
 ### 5.2 What to Highlight (honestly)
 
-The interesting story is qualitative and should be framed as behavior observed on synthetic and sample data, not as validated empirical findings. Do not attach precise magnitudes (volatility ratios, VPIN lead times, lambda multiples) that the project cannot reproduce on real data. Honest framing:
+The interesting story is qualitative and should be framed as behavior observed on synthetic data, not as validated empirical findings. Do not attach precise magnitudes (volatility ratios, VPIN lead times, lambda multiples) that the project cannot reproduce on real data. Honest framing:
 
-1. The HMM separates the data into three interpretable states (Quiet, Trending, Toxic) that differ in volatility, spread, and return autocorrelation in the directions microstructure intuition predicts.
+1. The HMM separates the data into three interpretable states (Quiet, Trending, Toxic) that differ in volatility. The spread in dollars is the same in every state, because the generator draws it from one distribution, and return autocorrelation does not follow the directions microstructure intuition predicts.
 2. VPIN and Kyle's lambda tend to run higher in the highest-variance state, the direction adverse-selection theory predicts. These are coarse, proxy-based, and not validated on real flow.
-3. The HMM's transition matrix builds in persistence, so its regimes are more stable than a memoryless volatility threshold. This is a structural advantage, argued rather than tuned.
+3. The HMM's transition matrix builds in persistence, so its regimes persist. Over the whole run its labels change less often than those of a volatility threshold. In the held-out rows, where volatility lies above the upper threshold almost throughout, the threshold changes less often.
 
 Every quantitative statement should carry the synthetic-data and short-single-split caveats from the README's Scope and Limitations section.
 
@@ -388,8 +388,8 @@ pytest>=7.4         # for tests
 1. Cont, R., Kukanov, A., Stoikov, S. (2014). "The Price Impact of Order Book Events." Journal of Financial Econometrics.
 2. Easley, D., López de Prado, M., O'Hara, M. (2012). "Flow Toxicity and Liquidity in a High Frequency World." Review of Financial Studies.
 3. Hamilton, J.D. (1989). "A New Approach to the Economic Analysis of Nonstationary Time Series and the Business Cycle." Econometrica.
-4. Salvi, J. (2025). "Asymmetric Hidden Markov Models for Intraday Alpha." SSRN: 5315733.
-5. Backhouse, T., et al. (2025). "Painting the Market: Generative Diffusion Models for LOB Simulation." arXiv: 2509.05107.
+4. Salvi, J. (2025). "Asymmetric Hidden Markov Modeling of Order Flow Imbalances for Microstructure-Aware Market Regime Detection." SSRN: 5315733.
+5. Backhouse, A., et al. (2025). "Painting the Market: Generative Diffusion Models for Financial Limit Order Book Simulation and Forecasting." arXiv: 2509.05107.
 6. Zhang, Z., et al. (2019). "DeepLOB: Deep Convolutional Neural Networks for Limit Order Books." IEEE TSP.
-7. Berti, L., et al. (2025). "TLOB: Transformer with Dual Attention for LOB Price Prediction." arXiv: 2502.15757.
+7. Berti, L. and Kasneci, G. (2025). "TLOB: A Novel Transformer Model with Dual Attention for Price Trend Prediction with Limit Order Book Data." arXiv: 2502.15757.
 

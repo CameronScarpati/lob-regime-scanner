@@ -42,7 +42,7 @@ Tardis L2 Snapshots ──▸ 36 Candidate Features (8 fitted) ──▸ Gaussia
     100ms sampling)        spread, vol, autocorr)               EM fitting)        decode)               panels)
 ```
 
-The model separates the data into **three hidden states**, which I label Quiet, Trending, and Toxic by ordering them on variance. On the synthetic and sample data used here they show different volatility and liquidity characteristics. The labels are interpretive, and the separation has not been validated on real market data.
+The model separates the data into **three hidden states**, which I label Quiet, Trending, and Toxic by ordering them on variance. On the synthetic data used here they show different volatility and liquidity characteristics. The labels are interpretive, and the separation has not been validated on real market data.
 
 **Author:** Cameron Scarpati
 
@@ -58,9 +58,9 @@ After fitting, the three states are sorted by variance and named. The names are 
 
 [Results](docs/results.md) gives the figures by regime, in-sample and held-out.
 
-The learned transition matrix is strongly diagonal, so each state tends to persist rather than flip every step. A simple regime-conditional rule (while flat, enter on any Trending bar in the order-flow direction, unless the bar before was Toxic or a cooldown is running; flatten on Toxic) is included to visualize how the regimes behave over time.
+The learned transition matrix is strongly diagonal, so each state tends to persist rather than flip every step. A simple regime-conditional rule (while flat, enter on any Trending bar in the order-flow direction, unless the bar before was Toxic or a cooldown is running; close on Toxic or Quiet, or once the trade has lost more than 0.002 net) is included to visualize how the regimes behave over time.
 
-These are qualitative observations on synthetic and sample data, not validated results. Please read **[Scope and Limitations](#scope-and-limitations)** before reading anything quantitative into them.
+These are qualitative observations on synthetic data, not validated results. Please read **[Scope and Limitations](#scope-and-limitations)** before reading anything quantitative into them.
 
 <br>
 
@@ -68,10 +68,10 @@ These are qualitative observations on synthetic and sample data, not validated r
 
 This is a personal learning project for getting hands-on with Hidden Markov Models and order book dynamics. It is exploratory rather than a production trading signal. Several early methodological weaknesses have since been fixed (full-sample scaling, a fully in-sample fit, a cost-free same-bar backtest, and a non-causal smoothed decode driving the signal), and the remaining limitations are stated plainly so nothing here is mistaken for a validated result:
 
-- **No real-market validation.** The regime behavior shown above comes from synthetic and free sample data. None of it has been validated at scale on real market data, and the regime labels (Quiet/Trending/Toxic) remain an interpretive reading.
+- **No real-market validation.** The regime behavior shown above comes from synthetic data. None of it has been validated at scale on real market data, and the regime labels (Quiet/Trending/Toxic) remain an interpretive reading.
 - **Walk-forward split, but a short one.** The default pipeline fits the HMM (and its feature scaler) on the first 70% of the data only and reports headline backtest statistics on the held-out 30%. That makes the numbers out-of-sample rather than in-sample, but the sample itself is short (single instrument, limited dates), so out-of-sample here still does not mean robust.
 - **Causal decoding for the signal and the dashboard.** The states the backtest trades on, and the states and probabilities every dashboard panel shows, come from the forward algorithm alone (`predict_filtered`, `filtered_proba`), so the label at bar *t* uses no observation after *t*. The Viterbi path (`predict`) is a smoother whose label at *t* depends on the whole series, which makes it the better retrospective picture but invalid as a signal; the pipeline also computes it and returns it separately as `states_smoothed`, but no panel displays it.
-- **Standardization is causal in the default pipeline.** The HMM's `StandardScaler` and VPIN's volume-bucket sizing are both derived from the train segment only, and feature NaN handling forward-fills without back-filling, so no feature row draws on future data. The legacy fully in-sample mode (`train_frac=None`) uses full-sample statistics by design.
+- **Standardization is causal in the default pipeline.** The HMM's `StandardScaler` and VPIN's volume-bucket sizing are both derived from the train segment only, and feature NaN handling forward-fills without back-filling, so no held-out row draws on later data. The training rows share one VPIN bucket size taken from the whole training segment, so their VPIN depends on the volume of later training rows. The legacy fully in-sample mode (`train_frac=None`) uses full-sample statistics by design.
 - **Backtest is more realistic, still illustrative.** Execution is next-bar (a signal never earns the bar it fires on) and results are net of configurable taker fees and slippage (default 5.5 bps fee + 0.5 bps slippage per side), with gross figures reported alongside. Fills are still modeled naively (a full fill at the decision bar's mid, with returns accruing from the next bar; no queue position, no partial fills, no market impact). It exists to visualize regime behavior, not to demonstrate a tradeable edge.
 - **Two OFI formulations.** Both the simple volume-delta proxy and the canonical price-conditioned formulation of Cont, Kukanov & Stoikov (2014) are implemented; the HMM uses the canonical one, and the proxy is kept for comparison.
 - **Curated feature subset, diagonal covariance.** The pipeline computes 36 candidate features but feeds a curated subset of 8 to the HMM, fit with diagonal covariance, to keep the parameter count manageable.
@@ -99,8 +99,8 @@ This is a personal learning project for getting hands-on with Hidden Markov Mode
 │  C++ LOB Engine    │  Cancel ratio      │  + Viterbi path  │  │Surf. │Diag.  │       │
 │  (pybind11, opt.)  │                    │  (not displayed) │  └──────┴───────┘       │
 │  not used by the   │  36 candidates,    │  BIC/AIC model   │  Synchronized panels    │
-│  default pipeline  │  8 fed to the HMM  │  selection       │  Crosshair + slider     │
-│                    │  Rolling z-score   │                  │                         │
+│  default pipeline  │  8 fed to the HMM  │  selection       │  Time-range slider      │
+│                    │  Train-only scaler │                  │                         │
 └────────────────────┴────────────────────┴──────────────────┴─────────────────────────┘
 ```
 
@@ -262,11 +262,11 @@ lob-regime-scanner/
 
 The pipeline computes **36 candidate microstructure features** from Level 2 snapshots, feeds a curated subset to a **Gaussian Hidden Markov Model**, and decodes regimes causally with the **forward algorithm** (`predict_filtered`; the Viterbi path is also computed but not displayed):
 
-**Feature Engineering.** Order flow imbalance in two formulations (a simple multi-level volume-delta proxy and the canonical price-conditioned Cont, Kukanov & Stoikov (2014) version, which the HMM uses), VPIN (Easley, L&oacute;pez de Prado & O'Hara, 2012), Kyle's &lambda; via rolling OLS, book imbalance, realized volatility at 4 horizons, return autocorrelation at 10 lags, spread dynamics, trade aggression, and cancellation ratio. NaN handling is forward-fill only (no backward fill), and VPIN's volume-bucket size (a full-sample statistic of whatever frame it sees) is estimated from the training segment alone, so no feature row draws on future data.
+**Feature Engineering.** Order flow imbalance in two formulations (a simple multi-level volume-delta proxy and the canonical price-conditioned Cont, Kukanov & Stoikov (2014) version, which the HMM uses), VPIN (Easley, L&oacute;pez de Prado & O'Hara, 2012), Kyle's &lambda; via rolling OLS, book imbalance, realized volatility at 4 horizons, return autocorrelation at 10 lags, spread dynamics, trade aggression, and cancellation ratio. NaN handling is forward-fill only (no backward fill), and VPIN's volume-bucket size (a full-sample statistic of whatever frame it sees) is estimated from the training segment alone, so no held-out row draws on later data. The training rows share that one bucket size, taken from the whole training segment.
 
 **HMM Regime Detection.** A 3-state Gaussian HMM, fit via Baum-Welch EM (up to 200 iterations) with diagonal covariance in the default pipeline (full covariance is also supported). The default pipeline is walk-forward: the model and its `StandardScaler` are fit on the first 70% of the series only. Regimes are then decoded **causally** with the forward algorithm (`predict_filtered`), so the state at bar *t* conditions only on observations up to *t*; the smoothed Viterbi path is also computed and returned, but no dashboard panel displays it. States are auto-sorted by covariance trace (a volatility proxy) for deterministic labeling. A BIC/AIC sweep over K &isin; {2, 3, 4, 5} is implemented; the default uses K = 3, chosen for interpretability.
 
-**Backtest.** A regime-conditional rule (while flat, enter on any Trending bar in the OFI direction, unless the bar before was Toxic or a cooldown is running; flatten on Toxic) driven by causally decoded states, with next-bar execution, taker fees and slippage (defaults: 5.5 + 0.5 bps per side), Sharpe annualized from the actual bar interval, and drawdown reported as a fraction of peak equity measured from starting capital. Headline statistics come from the held-out segment, net of costs, with in-sample and gross figures reported alongside. It exists to visualize regime behavior, not to demonstrate a tradeable edge.
+**Backtest.** A regime-conditional rule (while flat, enter on any Trending bar in the OFI direction, unless the bar before was Toxic or a cooldown is running; close on Toxic or Quiet, or once the trade has lost more than 0.002 net) driven by causally decoded states, with next-bar execution, taker fees and slippage (defaults: 5.5 + 0.5 bps per side), Sharpe annualized from the actual bar interval, and drawdown reported as a fraction of peak equity measured from starting capital. Headline statistics come from the held-out segment, net of costs, with in-sample and gross figures reported alongside. It exists to visualize regime behavior, not to demonstrate a tradeable edge.
 
 <br>
 
