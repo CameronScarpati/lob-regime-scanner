@@ -38,6 +38,23 @@ class TestOrderBook:
 
         assert book.best_bid() is None
 
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda book: book.update("BID", 50000.0, 1.0),
+            lambda book: book.apply_snapshot("BID", [(50000.0, 1.0)]),
+            lambda book: book.top_n("BID", 1),
+        ],
+        ids=["update", "apply_snapshot", "top_n"],
+    )
+    def test_an_unknown_side_is_refused(self, call):
+        book = OrderBook()
+
+        with pytest.raises(ValueError, match='must be "bid" or "ask", got "BID"'):
+            call(book)
+
+        assert not book.bids and not book.asks
+
     def test_mid_price(self):
         book = OrderBook()
         book.update("bid", 50000.0, 1.0)

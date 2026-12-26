@@ -39,6 +39,13 @@ except ImportError:
     logger.debug("C++ LOB engine not available, using pure Python")
 
 
+def _is_bid(side: str) -> bool:
+    """True for "bid" and False for "ask"; any other side raises a ValueError."""
+    if side not in ("bid", "ask"):
+        raise ValueError(f'A side must be "bid" or "ask", got "{side}".')
+    return side == "bid"
+
+
 class OrderBook:
     """In-memory order book maintaining bid and ask price levels.
 
@@ -55,7 +62,7 @@ class OrderBook:
 
     def update(self, side: str, price: float, qty: float) -> None:
         """Apply a single price-level update."""
-        book = self.bids if side == "bid" else self.asks
+        book = self.bids if _is_bid(side) else self.asks
         if qty <= 0:
             book.pop(price, None)
         else:
@@ -67,7 +74,7 @@ class OrderBook:
         for price, qty in levels:
             if qty > 0:
                 book[price] = qty
-        if side == "bid":
+        if _is_bid(side):
             self.bids = book
         else:
             self.asks = book
@@ -109,7 +116,7 @@ class OrderBook:
         Asks: sorted ascending by price (best ask first).
         Pads with (NaN, NaN) if fewer than N levels exist.
         """
-        if side == "bid":
+        if _is_bid(side):
             levels = sorted(self.bids.items(), key=lambda x: -x[0])
         else:
             levels = sorted(self.asks.items(), key=lambda x: x[0])

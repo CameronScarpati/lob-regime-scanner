@@ -43,6 +43,23 @@ class TestLOBEngine:
         e.update("bid", 50000.0, 0.0)
         assert math.isnan(e.best_bid()[0])
 
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda e: e.update("BID", 50000.0, 1.0),
+            lambda e: e.apply_snapshot("BID", [(50000.0, 1.0)]),
+            lambda e: e.top_n("BID", 1),
+        ],
+        ids=["update", "apply_snapshot", "top_n"],
+    )
+    def test_an_unknown_side_is_refused(self, call):
+        e = LOBEngine()
+
+        with pytest.raises(ValueError, match='must be "bid" or "ask", got "BID"'):
+            call(e)
+
+        assert math.isnan(e.best_bid()[0]) and math.isnan(e.best_ask()[0])
+
     def test_apply_snapshot_replaces(self):
         e = LOBEngine()
         e.update("bid", 50000.0, 1.0)

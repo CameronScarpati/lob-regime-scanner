@@ -8,12 +8,25 @@
 #include <stdexcept>
 #include <unordered_map>
 
+namespace {
+
+// True for "bid", false for "ask". Any other side throws std::invalid_argument,
+// a ValueError in Python.
+bool is_bid(const std::string& side) {
+    if (side == "bid") return true;
+    if (side == "ask") return false;
+    throw std::invalid_argument(
+        "A side must be \"bid\" or \"ask\", got \"" + side + "\".");
+}
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // Mutators
 // ---------------------------------------------------------------------------
 
 void LOBEngine::update(const std::string& side, double price, double qty) {
-    if (side == "bid") {
+    if (is_bid(side)) {
         if (qty <= 0.0)
             bids_.erase(price);
         else
@@ -29,7 +42,7 @@ void LOBEngine::update(const std::string& side, double price, double qty) {
 void LOBEngine::apply_snapshot(
     const std::string& side,
     const std::vector<std::pair<double, double>>& levels) {
-    if (side == "bid") {
+    if (is_bid(side)) {
         bids_.clear();
         for (auto& [p, q] : levels) {
             if (q > 0.0) bids_[p] = q;
@@ -73,7 +86,7 @@ LOBEngine::top_n(const std::string& side, int n) const {
     std::vector<std::pair<double, double>> result;
     result.reserve(n);
 
-    if (side == "bid") {
+    if (is_bid(side)) {
         // bids_ already sorted descending by price (std::greater)
         int count = 0;
         for (auto it = bids_.begin(); it != bids_.end() && count < n;
