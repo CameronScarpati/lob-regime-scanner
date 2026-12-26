@@ -363,32 +363,27 @@ class TestBacktest:
         assert result.total_pnl == 0.0
 
     def test_backtest_short_position(self):
-        """Negative OFI leads to short entry."""
-        n = 200
-        states = np.zeros(n, dtype=int)
-        states[50:100] = 1  # Trending
-        states[100:150] = 2  # Toxic
+        """Negative OFI leads to short entry, which gains on two falling bars."""
+        states = np.array([0, 1, 1, 0])
+        returns = np.array([0.0, 0.0, -0.01, -0.01])
 
-        rng = np.random.RandomState(42)
-        returns = rng.normal(-0.002, 0.01, n)  # slightly negative
-        ofi = np.full(n, -0.5)  # negative OFI -> short
-
-        result = run_backtest(states, returns, ofi)
-        assert result.n_trades >= 1
+        result = run_backtest(states, returns, np.full(4, -0.5))
+        assert result.n_trades == 1
+        assert result.total_pnl_gross == pytest.approx(0.02)
 
     def test_backtest_empty_input(self):
         """Empty or very short input doesn't crash."""
         result = run_backtest(np.array([0]), np.array([0.01]), np.array([1.0]))
         assert result.n_trades == 0
 
-    def test_backtest_exit_on_quiet(self):
-        """Position is closed when returning to Quiet state."""
-        states = np.array([0, 1, 1, 1, 0, 0, 0])
-        returns = np.array([0.0, 0.01, 0.01, 0.01, 0.01, 0.0, 0.0])
-        ofi = np.ones(7)
+    @pytest.mark.parametrize("exit_state", [0, 2])
+    def test_backtest_exit_on_quiet_or_toxic(self, exit_state):
+        """Position is closed on the first Quiet or Toxic bar and earns nothing after it."""
+        states = np.array([0, 1, 1] + [exit_state] * 4)
+        returns = np.full(7, 0.01)
 
-        result = run_backtest(states, returns, ofi)
-        # Should have entered on 0->1 and exited on 1->0
+        result = run_backtest(states, returns, np.ones(7), fee_bps=0.0, slippage_bps=0.0)
+        np.testing.assert_allclose(result.pnl, [0, 0, 0.01, 0.01, 0, 0, 0])
         assert result.n_trades == 1
 
     def test_backtest_result_fields(self):
@@ -679,3 +674,166 @@ def test_another_error_in_a_restart_is_not_hidden(monkeypatch):
 
     with pytest.raises(ValueError, match="something else"):
         RegimeDetector(random_state=42).fit(X, n_restarts=2)
+
+
+# ---------------------------------------------------------------------------
+# Features that are missing or infinite
+# ---------------------------------------------------------------------------
+
+COVARIANCE_TYPES = ["full", "tied", "diag", "spherical"]
+
+
+@pytest.mark.parametrize("covariance_type", COVARIANCE_TYPES)
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+def test_a_fit_refuses_one_value_that_is_not_finite(covariance_type, value):
+    X, _ = _make_regime_data()
+    X[100, 1] = value
+
+    with pytest.raises(ValueError, match="The features hold NaN or infinite values"):
+        RegimeDetector(covariance_type=covariance_type).fit(X)
+
+
+@pytest.mark.parametrize("covariance_type", COVARIANCE_TYPES)
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+def test_the_filter_refuses_one_value_that_is_not_finite(covariance_type, value):
+    X, _ = _make_regime_data()
+    detector = RegimeDetector(covariance_type=covariance_type).fit(X)
+    X[100, 1] = value
+
+    with pytest.raises(ValueError, match="The features hold NaN or infinite values"):
+        detector.predict_filtered(X)
+
+
+def test_a_refused_refit_leaves_the_fitted_model_as_it_was():
+    X, _ = _make_regime_data()
+    detector = RegimeDetector(covariance_type="full").fit(X)
+    before = detector.predict(X)
+
+    with pytest.raises(ValueError, match="linearly independent"):
+        detector.fit(np.column_stack([X[:, 0], X[:, 1], X[:, 1]]) * 100 + 7)
+
+    np.testing.assert_array_equal(detector.predict(X), before)
+
+
+# ---------------------------------------------------------------------------
+# What a fit reports
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("covariance_type", COVARIANCE_TYPES)
+def test_the_reported_likelihood_is_that_of_the_fitted_model(covariance_type):
+    """One column is almost constant within each regime, so the covariance floor acts on it."""
+    X, truth = _make_regime_data()
+    X[:, 0] = truth + np.random.default_rng(0).normal(0, 1e-3, len(X))
+
+    detector = RegimeDetector(covariance_type=covariance_type).fit(X)
+
+    assert detector.diagnostics.log_likelihood == pytest.approx(detector.score(X), rel=1e-9)
+
+
+def test_a_fit_whose_likelihood_fell_is_not_reported_as_converged():
+    X, _ = _make_regime_data()
+    near_copy = X[:, 1] + np.random.default_rng(0).normal(0, 1e-7, len(X))
+
+    diagnostics = RegimeDetector(covariance_type="full").fit(np.column_stack([X, near_copy]))
+    history = diagnostics.diagnostics.monitor_history
+
+    assert history[-1] < history[-2] - 1.0
+    assert not diagnostics.diagnostics.converged
+
+
+@pytest.mark.parametrize("covariance_type", COVARIANCE_TYPES)
+def test_a_state_that_is_never_left_gets_equal_transitions(covariance_type):
+    X = np.random.default_rng(0).normal(size=(200, 2))
+    X[-1] = 50.0
+
+    detector = RegimeDetector(n_states=2, covariance_type=covariance_type).fit(X)
+
+    last = detector.predict(X)[-1]
+    assert (detector.predict(X) == last).sum() == 1
+    assert detector.transition_matrix()[last].tolist() == [0.5, 0.5]
+    assert np.isfinite(detector.score(X))
+
+
+def test_a_restart_with_unusable_transitions_is_skipped(monkeypatch):
+    X, _ = _make_regime_data()
+    expected = RegimeDetector(random_state=43).fit(X)
+    _fail_for_seeds(monkeypatch, {42}, message="transmat_ rows must sum to 1 (got [nan 1. 1.])")
+
+    detector = RegimeDetector(random_state=42).fit(X, n_restarts=2)
+
+    assert detector.diagnostics == expected.diagnostics
+
+
+# ---------------------------------------------------------------------------
+# Quantities of the detector worked out by hand
+# ---------------------------------------------------------------------------
+
+
+def _given_states(monkeypatch, states: list[int]) -> RegimeDetector:
+    """A fitted detector whose decoded path is replaced by *states*."""
+    X, _ = _make_regime_data()
+    detector = RegimeDetector(covariance_type="diag").fit(X)
+    monkeypatch.setattr(detector, "predict", lambda features: np.array(states))
+    return detector
+
+
+def test_the_filter_follows_the_transitions_when_the_data_says_nothing():
+    """With equal emissions in every state the filtered probabilities are p @ A @ A ..."""
+    X, _ = _make_regime_data()
+    detector = RegimeDetector(covariance_type="diag").fit(X)
+    model = detector.model
+    model.means_ = np.zeros((3, 3))
+    model._covars_ = np.ones((3, 3))
+    model.startprob_ = np.array([0.5, 0.3, 0.2])
+    model.transmat_ = np.array([[0.8, 0.1, 0.1], [0.0, 0.5, 0.5], [0.4, 0.0, 0.6]])
+
+    probs = detector.filtered_proba(X[:3])
+
+    np.testing.assert_allclose(
+        probs, [[0.5, 0.3, 0.2], [0.48, 0.2, 0.32], [0.512, 0.148, 0.34]], atol=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    ("covariance_type", "count"), [("full", 50), ("tied", 30), ("diag", 32), ("spherical", 23)]
+)
+def test_parameter_count_of_three_states_and_four_features(covariance_type, count):
+    # 2 start + 6 transitions + 12 means, then 30, 10, 12 or 3 covariance entries
+    assert RegimeDetector(n_states=3, covariance_type=covariance_type)._count_params(4) == count
+
+
+def test_agreement_and_confusion_matrix_of_given_labels(monkeypatch):
+    detector = _given_states(monkeypatch, [0, 0, 1, 1, 2])
+
+    result = detector.compare_threshold_regimes(np.zeros((5, 3)), np.array([0, 1, 1, 1, 0]))
+
+    assert result["agreement_rate"] == pytest.approx(0.6)
+    assert result["confusion_matrix"].tolist() == [[1, 1, 0], [0, 2, 0], [1, 0, 0]]
+
+
+def test_regime_means_and_spreads_of_given_labels(monkeypatch):
+    detector = _given_states(monkeypatch, [0, 0, 1, 1, 2])
+    returns = np.array([1.0, 3.0, 10.0, 20.0, 7.0])
+
+    stats = detector.regime_stats(np.zeros((5, 3)), returns={"1s": returns})
+
+    assert {state: row["1s"] for state, row in stats.means.items()} == {0: 2.0, 1: 15.0, 2: 7.0}
+    assert {state: row["1s"] for state, row in stats.stds.items()} == {0: 1.0, 1: 5.0, 2: 0.0}
+    assert [stats.durations[state]["mean"] for state in range(3)] == [2.0, 2.0, 1.0]
+
+
+def test_start_and_transitions_match_the_path_of_well_separated_regimes():
+    """The path starts in the regime of highest variance, so the states are reordered too."""
+    truth = np.repeat([2, 0, 1, 0, 2, 1, 2, 0], [30, 50, 20, 40, 25, 35, 30, 45])
+    spread = np.array([1.0, 2.0, 3.0])[truth]
+    X = np.random.default_rng(0).normal(100.0 * truth, spread)
+
+    detector = RegimeDetector(covariance_type="diag").fit(X, n_restarts=10)
+
+    np.testing.assert_array_equal(detector.predict(X), truth)
+    counts = np.zeros((3, 3))
+    np.add.at(counts, (truth[:-1], truth[1:]), 1)
+    expected = counts / counts.sum(axis=1, keepdims=True)
+    np.testing.assert_allclose(detector.transition_matrix(), expected, atol=1e-6)
+    np.testing.assert_allclose(detector.model.startprob_, [0.0, 0.0, 1.0], atol=1e-6)

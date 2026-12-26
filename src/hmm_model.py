@@ -51,8 +51,10 @@ class ModelSelection:
 class Diagnostics:
     """Model diagnostics container.
 
-    ``converged`` is True only if the last EM iteration gained less than the
-    tolerance, not when EM stopped at its iteration limit.
+    ``log_likelihood`` belongs to the fitted model, after its covariance floor.
+    ``converged`` is True only if the last EM iteration changed the likelihood by
+    less than the tolerance, not when EM stopped at its iteration limit or when
+    the likelihood fell.
     """
 
     log_likelihood: float = 0.0
@@ -65,6 +67,15 @@ class Diagnostics:
 # is left after a least-squares fit on them. The covariance squares the share,
 # so below about 1e-8 it cannot be told from zero in double precision.
 DEPENDENT_TOL = 1e-8
+
+# hmmlearn's messages for a restart that ended in parameters it cannot use.
+SKIPPED_RESTART_ERRORS = ("positive-definite", "transmat_ rows must sum to 1")
+
+
+def _require_finite(features: np.ndarray) -> None:
+    """Raise ValueError if a feature is missing or infinite."""
+    if not np.isfinite(features).all():
+        raise ValueError("The features hold NaN or infinite values.")
 
 
 def _describe_dependent_columns(scaled: np.ndarray, names: list[str]) -> list[str]:
@@ -174,7 +185,8 @@ class RegimeDetector:
             Number of random restarts.  The run with the highest
             log-likelihood is kept.  Helps avoid local optima that
             collapse regimes.  A restart that ends in a covariance that is
-            not positive-definite is skipped.
+            not positive-definite, or in transition probabilities that do
+            not sum to 1, is skipped.
 
         Returns
         -------
@@ -183,19 +195,16 @@ class RegimeDetector:
         Raises
         ------
         ValueError
-            If the covariance type is "full" or "tied" and a column is constant
-            or a linear combination of others, or if every restart ends in a
-            covariance that is not positive-definite.
+            If a feature is missing or infinite, if the covariance type is
+            "full" or "tied" and a column is constant or a linear combination
+            of others, or if every restart is skipped.  The detector then keeps
+            the model of an earlier fit.
         """
+        raw = self._to_array(X, scale=False)
+        _require_finite(raw)
         # Standardize features to improve numerical conditioning
-        self._scaler = StandardScaler()
-        if isinstance(X, pd.DataFrame):
-            raw = X.values.astype(np.float64)
-        else:
-            raw = np.asarray(X, dtype=np.float64)
-        if raw.ndim == 1:
-            raw = raw.reshape(-1, 1)
-        arr = self._scaler.fit_transform(raw)
+        scaler = StandardScaler()
+        arr = scaler.fit_transform(raw)
 
         if self.covariance_type in ("full", "tied"):
             if isinstance(X, pd.DataFrame):
@@ -212,7 +221,7 @@ class RegimeDetector:
 
         best_model = None
         best_score = -np.inf
-        covariance_error = None
+        restart_error = None
 
         for restart in range(n_restarts):
             seed = self.random_state + restart
@@ -226,23 +235,27 @@ class RegimeDetector:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     model.fit(arr)
+                # No transition out of a state was seen, so none is more likely
+                never_left = model.transmat_.sum(axis=1) == 0
+                model.transmat_[never_left] = 1.0 / self.n_states
                 score = model.score(arr)
             except ValueError as error:
-                if "positive-definite" not in str(error):
+                if not any(reason in str(error) for reason in SKIPPED_RESTART_ERRORS):
                     raise
-                covariance_error = error
+                restart_error = error
                 continue
             if score > best_score:
                 best_score = score
                 best_model = model
 
-        if best_model is None and covariance_error is not None:
+        if best_model is None and restart_error is not None:
             raise ValueError(
                 f"All {n_restarts} restarts ended in a covariance that is not "
-                "positive-definite. Use fewer states or columns, or covariance_type "
-                '"diag".'
-            ) from covariance_error
+                "positive-definite or in transition probabilities that do not sum to 1. "
+                'Use fewer states or columns, or covariance_type "diag".'
+            ) from restart_error
         self.model = best_model
+        self._scaler = scaler
 
         # Regularize covariance matrices to ensure positive-definiteness
         self._regularize_covars(arr.shape[1])
@@ -250,10 +263,10 @@ class RegimeDetector:
         self._fitted = True
         history = list(self.model.monitor_.history)
         self._diagnostics = Diagnostics(
-            log_likelihood=best_score,
+            log_likelihood=float(self.model.score(arr)),
             n_iter=self.model.monitor_.iter,
-            # hmmlearn's own flag is also True at the iteration limit
-            converged=len(history) >= 2 and bool(history[-1] - history[-2] < self.model.tol),
+            # hmmlearn's own flag is also True at the iteration limit and after a fall
+            converged=len(history) >= 2 and bool(abs(history[-1] - history[-2]) < self.model.tol),
             monitor_history=history,
         )
         self._sort_states_by_volatility(arr)
@@ -346,11 +359,17 @@ class RegimeDetector:
         Returns
         -------
         probs : ndarray of shape (n_samples, n_states)
+
+        Raises
+        ------
+        ValueError
+            If a feature is missing or infinite.
         """
         if not self._fitted:
             raise RuntimeError("Model has not been fitted. Call fit() first.")
         if len(X) == 0:
             return np.empty((0, self.n_states))
+        _require_finite(self._to_array(X, scale=False))
         arr = self._to_array(X)
 
         log_b = self.model._compute_log_likelihood(arr)
@@ -510,6 +529,9 @@ def select_model(
 ) -> ModelSelection:
     """BIC/AIC model selection over a range of state counts.
 
+    Each state count is fitted from several random starts and the best fit is
+    kept, so that the criteria compare models and not failed optimizations.
+
     Parameters
     ----------
     X : array-like
@@ -532,7 +554,7 @@ def select_model(
             n_iter=n_iter,
             random_state=random_state,
         )
-        det.fit(X)
+        det.fit(X, n_restarts=10)
         bic_val = det.bic(X)
         aic_val = det.aic(X)
         ll_val = det.score(X)

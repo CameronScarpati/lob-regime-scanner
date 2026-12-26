@@ -8,8 +8,9 @@ same scaled array.
 """
 
 import numpy as np
+import pytest
 
-from src.hmm_model import RegimeDetector
+from src.hmm_model import RegimeDetector, select_model
 
 
 def _three_regime_data(n_per_regime: int = 150, n_features: int = 2, seed: int = 7) -> np.ndarray:
@@ -73,3 +74,23 @@ class TestInformationCriteria:
         # With the criterion built from the total log-likelihood, the -2*ll term
         # roughly doubles; a per-sample scaling bug would make it roughly quadruple.
         assert bic_large / bic_small < 3.0
+
+
+def _three_state_chain(seed: int, n_rows: int = 1200) -> np.ndarray:
+    """Two features driven by a persistent three-state Markov chain."""
+    transitions = [[0.97, 0.02, 0.01], [0.02, 0.96, 0.02], [0.01, 0.03, 0.96]]
+    rng = np.random.default_rng(seed)
+    states = [0]
+    for _ in range(n_rows - 1):
+        states.append(rng.choice(3, p=transitions[states[-1]]))
+    means, spreads = np.array([0.0, 2.0, 5.0]), np.array([0.5, 1.0, 2.0])
+    return rng.normal(means[states][:, None], spreads[states][:, None], (n_rows, 2))
+
+
+@pytest.mark.parametrize("seed", [7, 9, 13, 14])
+def test_bic_finds_the_three_states_of_a_chain(seed):
+    """From one random start each, the fits stop early and BIC picks four states."""
+    result = select_model(_three_state_chain(seed))
+
+    assert result.best_n_bic == 3
+    assert (np.diff(result.log_likelihoods) >= 0).all()
