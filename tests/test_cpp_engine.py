@@ -190,6 +190,23 @@ class TestBatchReconstruct:
         assert len(snapshots) == 2
         assert snapshots[1]["bid_price_1"] == 49999.0
 
+    @pytest.mark.parametrize("qty", [0.0, 5.0])
+    @pytest.mark.parametrize("side", ["bid", "ask"])
+    @pytest.mark.parametrize("dtype", ["float64", "Float64"])
+    def test_an_event_without_a_price_changes_no_level(self, dtype, side, qty):
+        events = _make_events(
+            snapshot_bids=[(99.0, 1.0), (math.nan, 5.0), (98.0, 2.0)],
+            snapshot_asks=[(101.0, 1.0), (math.nan, 5.0), (102.0, 2.0)],
+            delta_updates=[(1, side, math.nan, qty)],
+        )
+        events["price"] = events["price"].astype(dtype)
+        rows = _assert_same_books(events, n_levels=3)
+        assert len(rows) == 2
+        for row in rows:
+            assert [row[f"bid_price_{i}"] for i in (1, 2)] == [99.0, 98.0]
+            assert [row[f"ask_price_{i}"] for i in (1, 2)] == [101.0, 102.0]
+            assert math.isnan(row["bid_qty_3"]) and math.isnan(row["ask_qty_3"])
+
     def test_empty_events(self):
         events = pd.DataFrame(
             columns=["timestamp_us", "type", "side", "price", "qty", "update_id", "seq"]

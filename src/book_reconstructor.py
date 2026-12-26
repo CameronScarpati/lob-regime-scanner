@@ -20,6 +20,7 @@ Only process_events_to_parquet adds the three last-trade columns.
 """
 
 import logging
+import math
 from pathlib import Path
 from typing import Literal
 
@@ -52,7 +53,7 @@ class OrderBook:
     """In-memory order book maintaining bid and ask price levels.
 
     Levels are kept in the order they arrive; ``top_n`` sorts them, best price first.
-    A quantity of zero removes the level.
+    A quantity of zero removes the level. A price of NaN names no level and is skipped.
     """
 
     __slots__ = ("asks", "bids", "last_update_ts")
@@ -65,6 +66,8 @@ class OrderBook:
     def update(self, side: str, price: float, qty: float) -> None:
         """Apply a single price-level update."""
         book = self.bids if _is_bid(side) else self.asks
+        if math.isnan(price):
+            return
         if qty <= 0:
             book.pop(price, None)
         else:
@@ -74,7 +77,7 @@ class OrderBook:
         """Replace one side of the book with a full snapshot."""
         book = {}
         for price, qty in levels:
-            if qty > 0:
+            if qty > 0 and not math.isnan(price):
                 book[price] = qty
         if _is_bid(side):
             self.bids = book
@@ -170,6 +173,7 @@ def _reconstruct_python(
     # order, as the C++ engine does. Grouping by type instead would apply a
     # delta before the snapshot it follows when both carry one timestamp.
     events = events.sort_values(["timestamp_us", "seq"])
+    events = events.astype({"price": np.float64, "qty": np.float64})
     update = events[["timestamp_us", "type", "update_id"]]
     run_id = (update != update.shift()).any(axis=1).cumsum()
 

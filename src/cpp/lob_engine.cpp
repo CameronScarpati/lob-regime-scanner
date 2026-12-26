@@ -23,10 +23,15 @@ bool is_bid(const std::string& side) {
 
 // ---------------------------------------------------------------------------
 // Mutators
+//
+// An event without a price names no level and is skipped. The maps cannot hold
+// NaN: it compares equal to every key, so erase(NaN) would empty the side.
 // ---------------------------------------------------------------------------
 
 void LOBEngine::update(const std::string& side, double price, double qty) {
-    if (is_bid(side)) {
+    const bool bid = is_bid(side);
+    if (std::isnan(price)) return;
+    if (bid) {
         if (qty <= 0.0)
             bids_.erase(price);
         else
@@ -45,12 +50,12 @@ void LOBEngine::apply_snapshot(
     if (is_bid(side)) {
         bids_.clear();
         for (auto& [p, q] : levels) {
-            if (q > 0.0) bids_[p] = q;
+            if (q > 0.0 && !std::isnan(p)) bids_[p] = q;
         }
     } else {
         asks_.clear();
         for (auto& [p, q] : levels) {
-            if (q > 0.0) asks_[p] = q;
+            if (q > 0.0 && !std::isnan(p)) asks_[p] = q;
         }
     }
 }
