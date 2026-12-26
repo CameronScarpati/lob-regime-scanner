@@ -101,6 +101,7 @@ def create_heatmap_figure(
             go.Scatter(
                 x=time_axis,
                 y=np.where(mask, 1, 0),
+                mode="lines",
                 fill="tozeroy",
                 fillcolor=color,
                 line=dict(width=0),

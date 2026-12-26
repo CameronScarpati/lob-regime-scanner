@@ -15,9 +15,11 @@ import argparse
 import logging
 import os
 import sys
+from datetime import datetime
 
 import dash_mantine_components as dmc
 import numpy as np
+import pandas as pd
 from dash import Dash, _dash_renderer, dcc
 
 from dashboard._constants import (
@@ -32,6 +34,7 @@ from dashboard.components.depth_surface import create_depth_surface_figure
 from dashboard.components.diagnostics import create_diagnostics_figure, held_out_start
 from dashboard.components.heatmap import create_heatmap_figure
 from dashboard.components.regime_probs import create_regime_probs_figure
+from dashboard.components.time_axis import gap_breaks
 from data.generate_realistic import SYNTHETIC_EXCHANGE
 
 logger = logging.getLogger(__name__)
@@ -119,6 +122,16 @@ def _compute_regime_durations(states: np.ndarray) -> dict[int, float]:
 # ---------------------------------------------------------------------------
 
 
+def _date(text: str) -> str:
+    """Return *text* unchanged if it is an ISO date; argparse prints the error otherwise."""
+    try:
+        datetime.fromisoformat(text)  # pandas alone reads "" as a missing date and "-1" as a year
+        pd.Timestamp(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2025-01-31") from exc
+    return text
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments for the dashboard."""
     parser = argparse.ArgumentParser(
@@ -131,11 +144,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--start",
+        type=_date,
         default=None,
         help="Start date ISO format, e.g. 2025-01-01",
     )
     parser.add_argument(
         "--end",
+        type=_date,
         default=None,
         help="End date ISO format, e.g. 2025-01-14",
     )
@@ -260,6 +275,9 @@ def create_app(args: argparse.Namespace | None = None) -> Dash:
     timestamps = feat["timestamp"]
     first, last = timestamps.iloc[0], timestamps.iloc[-1]
     date_label = f"{first:%Y-%m-%d %H:%M} - {last:%Y-%m-%d %H:%M}"
+    n_gaps = len(gap_breaks(timestamps))
+    if n_gaps:
+        date_label += f" ({n_gaps} gap{'s' * (n_gaps > 1)}, cut from the charts)"
 
     # Prepare time-range slider marks
     mark_format = "%H:%M:%S" if first.date() == last.date() else "%m-%d %H:%M"

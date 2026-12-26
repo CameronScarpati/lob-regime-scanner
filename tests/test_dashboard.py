@@ -161,6 +161,8 @@ class TestHeatmapPanel:
             np.testing.assert_array_equal(strip.y, states == regime)
             assert list(strip.text) == [name if state == regime else None for state in states]
             assert strip.hoverinfo == "text"
+            # Without a mode, a window under 20 bars gets markers in Plotly's own colours
+            assert strip.mode == "lines"
 
     def test_mid_price_line_is_the_mid_price(self, data):
         fig = create_heatmap_figure(data["snapshots"], data["hmm"]["states"])
@@ -262,8 +264,14 @@ class TestDepthSurfacePanel:
         assert axis.type == "category"
         assert len(axis.tickvals) == 6
         assert list(axis.ticktext) == [
-            pd.Timestamp(value).strftime("%m-%d %H:%M") for value in axis.tickvals
+            pd.Timestamp(value).strftime("%m-%d %H:%M:%S") for value in axis.tickvals
         ]
+
+    @pytest.mark.parametrize("freq", ["1D", "1h", "1min", "5s", "1s", "100ms", "10ms"])
+    def test_time_ticks_differ_in_any_window(self, freq):
+        snapshots = generate_snapshots(n_timestamps=11, freq=freq)
+        fig = create_depth_surface_figure(snapshots, np.zeros(11, dtype=int))
+        assert len(set(fig.layout.scene.yaxis.ticktext)) == 6
 
 
 class TestDiagnosticsPanel:
@@ -390,6 +398,13 @@ class TestAppCLI:
         assert args.start == "2025-01-01"
         assert args.end == "2025-01-14"
 
+    @pytest.mark.parametrize("option", ["--start", "--end"])
+    @pytest.mark.parametrize("text", ["2025-02-30", "garbage", "", "NaT", "-1", "2025-W05-6"])
+    def test_a_date_that_does_not_exist_is_refused_by_name(self, option, text, capsys):
+        with pytest.raises(SystemExit):
+            app_mod.parse_args([option, text])
+        assert f"{option}: {text!r} is not a date" in capsys.readouterr().err
+
     def test_create_app_demo_mode(self):
         from dashboard.app import create_app, parse_args
 
@@ -513,9 +528,14 @@ class TestLabelsDescribeTheLoadedData:
 
 class TestDatesOfTheLoadedBars:
     @staticmethod
-    def _page(monkeypatch, start: str) -> tuple[str, list[str]]:
-        """Header date and slider marks for 61 minutes from *start*, with other dates typed."""
+    def _page(monkeypatch, start: str, missing: str = "0D") -> tuple[str, list[str]]:
+        """Header date and slider marks for 61 minutes from *start*, with other dates typed.
+
+        The bars from the 31st on come later by *missing*.
+        """
         data = generate_all(n_timestamps=61, start=start, freq="1min")
+        for frame in (data["snapshots"], data["features"]):
+            frame.loc[30:, "timestamp"] += pd.Timedelta(missing)
         monkeypatch.setattr(app_mod, "load_data", lambda args: data)
         args = app_mod.parse_args(["--start", "2024-12-01", "--end", "2025-03-01"])
         components = list(_components(app_mod.create_app(args).layout))
@@ -540,6 +560,10 @@ class TestDatesOfTheLoadedBars:
         assert date == "2025-02-01 23:30 - 2025-02-02 00:30"
         assert marks[0] == "02-01 23:30"
         assert marks[-1] == "02-02 00:30"
+
+    def test_a_missing_day_is_named(self, monkeypatch):
+        date, _ = self._page(monkeypatch, "2025-02-01 09:00", missing="1D")
+        assert date == "2025-02-01 09:00 - 2025-02-02 10:00 (1 gap, cut from the charts)"
 
 
 class TestSourceTravelsWithTheFiles:

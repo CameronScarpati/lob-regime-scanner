@@ -58,6 +58,13 @@ body {
     margin-top: 4px;
 }
 
+/* Six dated labels do not fit side by side on a phone */
+@media (max-width: 600px) {
+    .mantine-RangeSlider-markWrapper:nth-child(even) .mantine-RangeSlider-markLabel {
+        display: none;
+    }
+}
+
 /* ── Responsive: stack panels on narrow screens ── */
 @media (max-width: 1200px) {
     .mantine-SimpleGrid-root {

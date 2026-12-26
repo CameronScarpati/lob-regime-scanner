@@ -80,6 +80,11 @@ def create_depth_surface_figure(
     # dates without data take up no room.
     time_labels = [str(time) for time in times]
     ticks = np.unique(np.linspace(0, len(times) - 1, 6, dtype=int))
+    # To the minute, or finer where the ticks lie closer together than that
+    for tick_format in ("%m-%d %H:%M", "%m-%d %H:%M:%S", "%m-%d %H:%M:%S.%f"):
+        tick_labels = [times[i].strftime(tick_format) for i in ticks]
+        if len(set(tick_labels)) == len(ticks):
+            break
 
     # Hard two-tone colorscale: green for bids (-1), red for asks (+1)
     # No white/light middle — just a narrow transition
@@ -134,7 +139,7 @@ def create_depth_surface_figure(
                 title="Time",
                 type="category",
                 tickvals=[time_labels[i] for i in ticks],
-                ticktext=[times[i].strftime("%m-%d %H:%M") for i in ticks],
+                ticktext=tick_labels,
                 **_axis,
             ),
             zaxis=dict(title="Resting Volume", nticks=5, **_axis),
