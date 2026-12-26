@@ -66,13 +66,12 @@ def create_regime_probs_figure(
     state_labels = [REGIME_NAMES[i] for i in range(3)]
     text_matrix = [[f"{transition_matrix[i, j]:.5f}" for j in range(3)] for i in range(3)]
 
-    # Clean monochrome colorscale for the matrix
+    # Clean monochrome colorscale for the matrix, dark enough for its light digits
     tm_colorscale = [
         [0.0, "#0c1620"],
         [0.25, "#132c48"],
         [0.50, "#1a4a72"],
-        [0.75, "#2a7ab0"],
-        [1.0, "#5AAFE6"],
+        [1.0, "#1f6392"],
     ]
 
     fig.add_trace(

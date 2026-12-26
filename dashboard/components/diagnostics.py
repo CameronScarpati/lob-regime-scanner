@@ -19,6 +19,8 @@ from dashboard._constants import (
 )
 from dashboard.components.time_axis import gap_breaks
 
+VPIN_ALERT = 0.5  # height of the dashed line in the VPIN subplot
+
 
 def _regime_backgrounds(
     timestamps: np.ndarray,
@@ -89,18 +91,30 @@ def create_diagnostics_figure(
     has_kyle = "kyle_lambda" in features.columns
     n_rows = 5 if has_kyle else 4
 
+    # The titles carry the labels of the horizontal lines, clear of the curves
+    vpin_title = f"VPIN  (dashed line: alert threshold {VPIN_ALERT})"
     if has_kyle:
+        kyle_means = {
+            regime_id: features.loc[regimes == regime_id, "kyle_lambda"].mean()
+            for regime_id in REGIME_COLORS
+            if (regimes == regime_id).any()
+        }
+        means = ", ".join(
+            f'<span style="color:{REGIME_COLORS[regime_id]}">'
+            f"{REGIME_NAMES[regime_id]} {mean:.4f}</span>"
+            for regime_id, mean in kyle_means.items()
+        )
         subplot_titles = (
-            "VPIN  (Volume-Synchronised Probability of Informed Trading)",
+            vpin_title,
             "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)",
-            "Kyle's \u03bb  (Price Impact Coefficient)",
+            f"Kyle's \u03bb  (mean: {means})",
             "Quoted Spread  (basis points)",
             "Cumulative Strategy PnL",
         )
         row_heights = [0.20, 0.20, 0.18, 0.18, 0.24]
     else:
         subplot_titles = (
-            "VPIN  (Volume-Synchronised Probability of Informed Trading)",
+            vpin_title,
             "Order Flow Imbalance (Cont, Kukanov & Stoikov, depth 1)",
             "Quoted Spread  (basis points)",
             "Cumulative Strategy PnL",
@@ -136,15 +150,11 @@ def create_diagnostics_figure(
         col=1,
     )
     fig.add_hline(
-        y=0.5,
+        y=VPIN_ALERT,
         line_dash="dash",
         line_color="#EF6C6C",
         line_width=0.8,
         opacity=0.50,
-        annotation_text="Alert threshold",
-        annotation_font_size=10,
-        annotation_font_color="#EF6C6C",
-        annotation_position="top right",
         row=1,
         col=1,
     )
@@ -205,23 +215,16 @@ def create_diagnostics_figure(
             col=1,
         )
         # Add regime-conditional mean lines for Kyle's lambda
-        for regime_id, color in REGIME_COLORS.items():
-            mask = regimes == regime_id
-            if mask.any():
-                mean_kyle = features.loc[mask, "kyle_lambda"].mean()
-                fig.add_hline(
-                    y=mean_kyle,
-                    line_dash="dot",
-                    line_color=color,
-                    line_width=0.8,
-                    opacity=0.55,
-                    annotation_text=f"{REGIME_NAMES[regime_id]}: {mean_kyle:.4f}",
-                    annotation_font_size=9,
-                    annotation_font_color=color,
-                    annotation_position="top right" if regime_id == 2 else "bottom right",
-                    row=kyle_row,
-                    col=1,
-                )
+        for regime_id, mean in kyle_means.items():
+            fig.add_hline(
+                y=mean,
+                line_dash="dot",
+                line_color=REGIME_COLORS[regime_id],
+                line_width=0.8,
+                opacity=0.55,
+                row=kyle_row,
+                col=1,
+            )
     else:
         spread_row = 3
         pnl_row = 4

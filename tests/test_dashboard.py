@@ -839,6 +839,32 @@ def test_small_text_stands_out_from_the_card(demo_app, dark_shades):
     assert _contrast(marks, dark_shades[7]) >= 4.5
 
 
+def test_the_digits_of_the_transition_matrix_stand_out_from_every_cell():
+    data = generate_all(n_timestamps=20)
+    fig = create_regime_probs_figure(
+        data["features"]["timestamp"].values,
+        data["hmm"]["state_probs"],
+        data["hmm"]["transition_matrix"],
+    )
+    (matrix,) = fig.select_traces(selector={"type": "heatmap"})
+
+    for _, color in matrix.colorscale:
+        assert _contrast(color, matrix.textfont.color) >= 4.5
+
+
+def test_the_diagnostics_titles_name_the_threshold_and_the_means():
+    data = generate_all(n_timestamps=300)
+    states, features = data["hmm"]["states"], data["features"]
+    fig = create_diagnostics_figure(features, states, data["cumulative_pnl"])
+
+    # Five titles and nothing else, so no label lies on a curve
+    vpin, _, kyle, _, _ = [note.text for note in fig.layout.annotations]
+    (threshold,) = [s.y0 for s in fig.layout.shapes if s.line.dash == "dash" and s.yref == "y"]
+    assert f"alert threshold {threshold}" in vpin
+    for regime, mean in features["kyle_lambda"].groupby(states).mean().items():
+        assert f'{REGIME_COLORS[regime]}">{REGIME_NAMES[regime]} {mean:.4f}<' in kyle
+
+
 def test_the_slider_and_the_page_language_are_named_for_screen_readers(demo_app):
     (slider,) = [c for c in _components(demo_app.layout) if isinstance(c, dmc.RangeSlider)]
     page = demo_app.server.test_client().get("/").get_data(as_text=True)
