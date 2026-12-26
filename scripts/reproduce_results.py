@@ -5,8 +5,9 @@ Generates the synthetic snapshot files from ``data/generate_realistic.py``
 the settings the dashboard command uses, and prints:
 
 1. gross and net backtest results for the in-sample and held-out segments;
-2. mean features and run lengths per regime for the same two segments, and
-   the fitted transition matrix;
+2. mean features and run lengths per regime for the same two segments, the
+   price level and dollar spread behind the spread in basis points, and the
+   fitted transition matrix;
 3. the HMM fit from each random restart, compared with the best one.
 
 The pipeline keeps only its best restart, so the restarts are refitted here
@@ -89,12 +90,14 @@ def run_default_pipeline(data_dir: str) -> dict:
 
 def fit_restart(features: pd.DataFrame, split: int, seed: int) -> dict:
     """Fit one restart on the complete training rows and decode every row causally."""
+    complete = pipeline.rows_to_fit(features.iloc[:split], n_states=3)
     detector = RegimeDetector(
         n_states=3, covariance_type="diag", random_state=seed, labels=REGIME_LABELS
     )
-    detector.fit(pipeline.rows_to_fit(features.iloc[:split], n_states=3), n_restarts=1)
+    detector.fit(complete, n_restarts=1)
     return {
         "seed": seed,
+        "n_rows": len(complete),
         "log_likelihood": detector.diagnostics.log_likelihood,
         "n_iter": detector.diagnostics.n_iter,
         "converged": detector.diagnostics.converged,
@@ -195,6 +198,22 @@ def print_regimes(features: pd.DataFrame, states: np.ndarray, split: int) -> Non
             print(line)
 
 
+def print_spreads(snapshots: pd.DataFrame, states: np.ndarray, split: int) -> None:
+    """Print the two parts of the spread in basis points: the price and the dollar spread."""
+    bid, ask = snapshots["bid_price_1"], snapshots["ask_price_1"]
+    quotes = pd.DataFrame({"mid": (bid + ask) / 2, "spread": ask - bid})
+    print("Price level and spread in dollars by segment")
+    print(f"{'segment':<10} {'regime':<9} {'mean mid':>9} {'mean spread':>12} {'std error':>10}")
+    for name, rows in (("in-sample", slice(0, split)), ("held-out", slice(split, None))):
+        for state, label in REGIME_LABELS.items():
+            chosen = quotes.iloc[rows][states[rows] == state]
+            if len(chosen):
+                print(
+                    f"{name:<10} {label:<9} {chosen['mid'].mean():>9.0f} "
+                    f"{chosen['spread'].mean():>12.4f} {chosen['spread'].sem():>10.4f}"
+                )
+
+
 def print_transition_matrix(matrix: np.ndarray) -> None:
     print("Transition matrix per bar (rows: from, columns: to)")
     print(f"{'':<9}" + "".join(f"{label:>10}" for label in REGIME_LABELS.values()))
@@ -205,6 +224,7 @@ def print_transition_matrix(matrix: np.ndarray) -> None:
 def print_restarts(fits: list[dict], pipeline_states: np.ndarray, split: int) -> None:
     best = max(fits, key=lambda fit: fit["log_likelihood"])
     print("Restarts (train-segment fit; labels compared with the best restart)")
+    print(f"Fitted on the {best['n_rows']} of {split} training bars that have every feature")
     print(
         f"{'seed':>4} {'log-likelihood':>15} {'iterations':>10} {'converged':>9} "
         f"{'same, train':>11} {'same, held-out':>14} "
@@ -260,6 +280,8 @@ def main() -> None:
     print_backtest(result["stats"], len(snapshots))
     print()
     print_regimes(features, result["states"], split)
+    print()
+    print_spreads(snapshots, result["states"], split)
     print()
     print_transition_matrix(result["transition_matrix"])
     print()

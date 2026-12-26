@@ -62,10 +62,12 @@ the order is the only thing the sort guarantees. Means by regime:
 
 - **Volatility** rises from Quiet to Trending to Toxic in-sample, and from
   Trending to Toxic held-out.
-- **Spread** in basis points rises in the same order in both segments. That is an
-  effect of the price level: the generator draws the spread in dollars from one
-  distribution, so it is about 0.25 dollars in every regime. In basis points it
-  rises because the price falls from about 98,000 to 94,000 on the second day.
+- **Spread** in basis points rises in the same order in both segments, which says
+  nothing about the regimes: the generator draws the spread in dollars from one
+  distribution, and its mean is 0.249 to 0.254 dollars in every regime. In-sample
+  the basis points rise mainly because the mean price falls, from 98,130 in Quiet
+  bars to 94,191 in Toxic ones. Held-out the price hardly differs, and the gap
+  between the two dollar spreads, 0.0024, is about one standard error.
 - **Return autocorrelation** is close to zero in Trending, so that state shows no
   momentum signature. It is positive in Toxic in both segments, so that state
   shows no mean-reversion signature.

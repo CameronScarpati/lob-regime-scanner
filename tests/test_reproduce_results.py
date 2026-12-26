@@ -107,6 +107,19 @@ def test_regime_table_keeps_the_segments_apart(script, capsys):
     assert rows[5][3:5] == ["20", "5.5000"]  # four 5 s bars; mean of 4 to 7
 
 
+def test_spread_table_splits_basis_points_into_price_and_dollars(script, capsys):
+    mid = np.array([100.0, 102.0, 90.0, 90.0, 80.0, 82.0])
+    spread = np.array([0.2, 0.4, 0.3, 0.3, 0.1, 0.3])
+    snapshots = pd.DataFrame({"bid_price_1": mid - spread / 2, "ask_price_1": mid + spread / 2})
+    script.print_spreads(snapshots, np.array([0, 0, 1, 1, 2, 2]), split=4)
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()[2:]]
+    assert rows == [
+        ["in-sample", "Quiet", "101", "0.3000", "0.1000"],
+        ["in-sample", "Trending", "90", "0.3000", "0.0000"],
+        ["held-out", "Toxic", "81", "0.2000", "0.1000"],
+    ]
+
+
 def test_a_restart_is_fitted_on_the_training_rows_alone(script):
     rng = np.random.default_rng(3)
     split = 210
@@ -117,6 +130,7 @@ def test_a_restart_is_fitted_on_the_training_rows_alone(script):
 
     before, after = (script.fit_restart(frame, split, seed=42) for frame in (features, changed))
 
+    assert after["n_rows"] == before["n_rows"] == split
     assert after["log_likelihood"] == before["log_likelihood"]
     np.testing.assert_array_equal(after["states"][:split], before["states"][:split])
     assert set(before["states"][:split]) == {0, 1, 2}
