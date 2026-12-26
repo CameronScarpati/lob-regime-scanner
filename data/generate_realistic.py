@@ -199,14 +199,15 @@ def generate_realistic_data(
         date_str = day_date.strftime("%Y-%m-%d")
         out_path = output_dir / f"{SYNTHETIC_EXCHANGE}_book_snapshot_25_{date_str}_{symbol}.csv.gz"
 
+        # A day that exists is simulated too: the next one starts from its
+        # closing price and from the random numbers it leaves over.
+        config = day_configs[day_idx]
+        rows, price = _simulate_day(day_date, price, rng, **config)
+
         if out_path.exists():
             logger.info("Already exists: %s", out_path.name)
             paths.append(out_path)
-            price = price * (1 + rng.normal(0, 0.01))
             continue
-
-        config = day_configs[day_idx]
-        rows, price = _simulate_day(day_date, price, rng, **config)
 
         # Written under a temporary name: an interrupted run must not leave a
         # short file that the next run takes for a finished day.
