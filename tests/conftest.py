@@ -1,7 +1,13 @@
 """Shared inputs for the tests: generated snapshot rows and a private data folder."""
 
+import os
 from collections.abc import Callable
 from pathlib import Path
+
+# One thread for the maths of NumPy and scikit-learn, which read this once, when they
+# load. With several, work of about 10 seconds took over 75 while other programs used
+# the processor.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import numpy as np
 import pandas as pd
