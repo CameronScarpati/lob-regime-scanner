@@ -27,7 +27,7 @@
   Pipeline output on synthetic data from <code>data/generate_realistic.py</code>, not market data.
 </i></p>
 
-Reproduce the image: `python data/generate_realistic.py`, then `python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050`.
+After the setup in the [Quick Start](#quick-start), reproduce the image: `python data/generate_realistic.py`, then `python -m dashboard.app --symbol BTCUSDT --start 2025-02-01 --end 2025-02-03`, and open `http://localhost:8050`.
 Reproduce the gross, net and restart figures: `python scripts/reproduce_results.py` (about two minutes; prints to the terminal).
 
 <br>
@@ -39,7 +39,7 @@ An end-to-end pipeline, built as a learning project, that infers **hidden regime
 ```
 Tardis L2 Snapshots ──▸ 36 Candidate Features (8 fitted) ──▸ Gaussian HMM ──▸ Regime Detection ──▸ Dashboard
    (25 levels/side)       (OFI, VPIN, Kyle's λ,               (Baum-Welch       (causal filtered      (4 synced
-    100ms sampling)        spread, vol, autocorr)               EM fitting)        decode)               panels)
+    1 s sampling)          spread, vol, autocorr)               EM fitting)        decode)               panels)
 ```
 
 The model separates the data into **three hidden states**, which I label Quiet, Trending, and Toxic by ordering them on variance. On the synthetic data used here they show different volatility and liquidity characteristics. The labels are interpretive, and the separation has not been validated on real market data.
@@ -75,7 +75,7 @@ This is a personal learning project for getting hands-on with Hidden Markov Mode
 - **Backtest is more realistic, still illustrative.** Execution is next-bar (a signal never earns the bar it fires on) and results are net of configurable taker fees and slippage (default 5.5 bps fee + 0.5 bps slippage per side), with gross figures reported alongside. Fills are still modeled naively (a full fill at the decision bar's mid, with returns accruing from the next bar; no queue position, no partial fills, no market impact). It exists to visualize regime behavior, not to demonstrate a tradeable edge.
 - **Two OFI formulations.** Both the simple volume-delta proxy and the canonical price-conditioned formulation of Cont, Kukanov & Stoikov (2014) are implemented; the HMM uses the canonical one, and the proxy is kept for comparison.
 - **Curated feature subset, diagonal covariance.** The pipeline computes 36 candidate features but feeds a curated subset of 8 to the HMM, fit with diagonal covariance, to keep the parameter count manageable.
-- **C++ engine is optional; throughput is measurable, not guaranteed.** A reproducible benchmark (`make bench`) is included. Run-to-run variance on shared hardware is large, so measure throughput locally with the benchmark; the README states no figure.
+- **C++ engine is optional; throughput is measurable, not guaranteed.** A reproducible benchmark (`make bench`) is included. It needs a C++17 compiler when `make install-dev` runs: without one the install skips the engine and says nothing about it. Run-to-run variance on shared hardware is large, so measure throughput locally with the benchmark; the README states no figure.
 
 <br>
 
@@ -94,7 +94,7 @@ This is a personal learning project for getting hands-on with Hidden Markov Mode
 │  Free 1st/mo       │  Spread dynamics   │  Baum-Welch EM   │  │Heat- │Stacked│       │
 │                    │  Book imbalance    │  (200 iter max)  │  │map   │Area   │       │
 │  book_snapshot_25  │  Realized vol (4x) │                  │  ├──────┼───────┤       │
-│  100ms subsampling │  Ret autocorr (10) │  Filtered decode │  │3D    │Toxi-  │       │
+│  1 s subsampling   │  Ret autocorr (10) │  Filtered decode │  │3D    │Toxi-  │       │
 │                    │  Trade aggression  │  (causal signal) │  │Depth │city   │       │
 │  C++ LOB Engine    │  Cancel ratio      │  + Viterbi path  │  │Surf. │Diag.  │       │
 │  (pybind11, opt.)  │                    │  (not displayed) │  └──────┴───────┘       │
@@ -150,8 +150,10 @@ Data is sourced from [Tardis.dev](https://tardis.dev), which provides tick-level
 # Free sample data (no API key needed)
 python data/download.py --symbol BTCUSDT --start 2024-01-01 --end 2024-01-01
 
-# Multiple free months
-python data/download.py --symbol BTCUSDT --start 2024-01-01 --end 2024-03-01
+# Several free days (a range would also ask for the days that need a key)
+for day in 2024-01-01 2024-02-01 2024-03-01; do
+  python data/download.py --symbol BTCUSDT --start $day --end $day
+done
 
 # Full API access (any date, requires paid key)
 python data/download.py --symbol BTCUSDT --start 2024-06-15 --end 2024-06-21 \
@@ -250,10 +252,12 @@ lob-regime-scanner/
 
 | # | Notebook | Description |
 |:-:|----------|-------------|
-| 1 | [Data Exploration](notebooks/01_data_exploration.ipynb) | Raw L2 data statistics, order book shape analysis, spread distributions |
+| 1 | [Data Exploration](notebooks/01_data_exploration.ipynb) | Statistics of generated L2 snapshots, order book shape analysis, spread distributions |
 | 2 | [Feature Engineering](notebooks/02_feature_engineering.ipynb) | Feature distributions, correlations, OFI/VPIN time series |
 | 3 | [HMM Fitting](notebooks/03_hmm_fitting.ipynb) | BIC/AIC model selection, EM convergence, state interpretation |
 | 4 | [Regime Analysis](notebooks/04_regime_analysis.ipynb) | Regime-conditional statistics, transition dynamics, backtest results |
+
+They run on generated snapshots and are saved without output. To open them, activate the environment of the [Quick Start](#quick-start) and run `pip install notebook && jupyter notebook notebooks/`.
 
 <br>
 

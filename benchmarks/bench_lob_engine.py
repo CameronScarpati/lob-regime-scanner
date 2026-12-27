@@ -102,8 +102,8 @@ def _summarize(name: str, rates: list[float]) -> None:
 def main() -> int:
     if not CPP_AVAILABLE:
         print(
-            "C++ extension not built. Run `make install-dev` first "
-            "(it compiles src/cpp via pybind11).",
+            "C++ extension not built. Run `make install-dev` with a C++17 compiler "
+            "installed (it compiles src/cpp via pybind11, and skips it without one).",
             file=sys.stderr,
         )
         return 1
